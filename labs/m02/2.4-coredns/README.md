@@ -42,7 +42,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (140 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (110 s).
+18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (140 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (110 s). On 11 December 2026 it passed again on Ubuntu 24.04 (job 170), after a quiet wait for the company DNS server was added to the setup.
 
 ## Walkthrough: copy, paste, compare
 

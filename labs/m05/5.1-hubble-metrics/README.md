@@ -47,7 +47,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (218 s for `bash lab.sh run`).
+20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (218 s for `bash lab.sh run`). On 11 December 2026 it passed again on Ubuntu 24.04 (234 s, job 172), after a quiet wait for the first metrics was added to step 5.
 
 ## Walkthrough: copy, paste, compare
 
