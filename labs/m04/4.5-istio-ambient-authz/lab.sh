@@ -63,9 +63,28 @@ step_5(){ title "How it fails: an HTTP rule that ztunnel can't evaluate denies e
   applyy manifests/05-ledger-allow-frontend.yaml
   sleep 5; matrix
 }
+post(){ k -n bank exec frontend -- wget -qO- -T 3 --post-data=x "http://ledger.bank:8080/echo?msg=post" 2>&1 | head -1; }
+waypoint_ready(){ k -n bank get gateway waypoint -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null | grep -q True; }
+step_6(){ title "A waypoint enforces the L7 rule: frontend may only GET"
+  applyy manifests/06-waypoint.yaml
+  local i; for i in $(seq 1 60); do waypoint_ready && break; sleep 3; done
+  k -n bank rollout status deploy/waypoint --timeout=180s >/dev/null 2>&1
+  run k -n bank label service ledger istio.io/use-waypoint=waypoint
+  run k -n bank get gateway waypoint
+  note "Traffic to the Service ledger now goes through the waypoint, an Envoy that sees HTTP. ledger's ztunnel sees the waypoint's identity, not frontend's: the L4 policy moves to the waypoint."
+  run k -n bank delete authorizationpolicy ledger-allow-frontend
+  applyy manifests/07-ledger-l7.yaml
+  for i in $(seq 1 20); do [ -n "$(call bank/frontend)" ] && post | grep -q 403 && break; sleep 3; done
+  matrix
+  runp "kubectl -n bank exec frontend -- wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | head -1"
+  note "ledger-get-only (targetRefs: the Service) runs in the waypoint: GET from frontend passes, POST gets 403. ledger-via-waypoint (selector) runs in ztunnel: only the waypoint may connect, so nobody skips the waypoint."
+}
 check_1(){ expect "namespace bank is in the ambient mesh" sh -c "kubectl --context $CTX get ns bank -o jsonpath='{.metadata.labels.istio\.io/dataplane-mode}' | grep -q ambient"; }
 check_2(){ expect "frontend (sa frontend) reaches ledger" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
 check_3(){ expect "intruder (sa intruder) is denied" sh -c "! kubectl --context $CTX -n bank exec intruder -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
 check_4(){ expect "oldapp (outside the mesh) is denied" sh -c "! kubectl --context $CTX -n legacy exec oldapp -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
 check_5(){ capture; expect "frontend's request is not visible in clear text on ckne-worker2" sh -c "grep -q '15008' '$CAP' && ! grep -q '$SECRET' '$CAP'"; }
+c6(){ waypoint_ready && [ "$(k -n bank get svc ledger -o jsonpath='{.metadata.labels.istio\.io/use-waypoint}')" = waypoint ]; }
+check_6(){ expect "the bank waypoint is Programmed and Service ledger uses it" c6; }
+check_7(){ expect "frontend's GET is allowed, its POST is refused by the waypoint (403)" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=get' && kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | grep -q 403"; }
 lab_main "$@"

@@ -7,7 +7,7 @@
 LAB_ID=6.2; LAB_TITLE="Mock exam 1"; CLUSTER_PROFILE=full
 CILIUM_EXTRA="--set egressGateway.enabled=true --set bpf.masquerade=true"
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"
+DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"; mkdir -p "$ANS"
 AG=registry.k8s.io/e2e-test-images/agnhost:2.52
 NS_IMG=nicolaka/netshoot:v0.13
 EXT=ckne-ext

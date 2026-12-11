@@ -65,9 +65,23 @@ step_5(){ title "Remove the fault: the request is fast again"
   sleep 5
   printf '%s$ kubectl -n bookinfo exec client -- curl … /productpage%s\n' "$Y" "$N"; page
 }
+alog(){ B logs deploy/waypoint --since=2m 2>/dev/null | grep -E '^\[[0-9]{4}-' ; }
+step_6(){ title "Access logs: one line per request, written by the waypoint's Envoy"
+  runp "kubectl -n bookinfo logs deploy/waypoint --since=2m | grep -c '\"GET '"
+  note "No access logs yet: they are off unless a Telemetry resource asks for them. One Telemetry per scope, so we add accessLogging to mesh-default (tracing stays)."
+  applyy manifests/03-mesh-default-access-logs.yaml
+  local i; for i in $(seq 1 20); do page >/dev/null; sleep 3; alog | grep -q 'GET /productpage' && break; done
+  printf '%s$ kubectl -n bookinfo exec client -- curl … /productpage%s\n' "$Y" "$N"; page; sleep 3
+  runp "kubectl -n bookinfo logs deploy/waypoint --since=2m | grep '\"GET ' | tail -4 | cut -c1-220"
+  note "Envoy's default format: start time, method, path, protocol, response code, flags, bytes, duration (ms), upstream time, then client, host and upstream addresses."
+  local zt; zt=$(k -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName="$(B get pod -l app=productpage -o jsonpath='{.items[0].spec.nodeName}')" -o name)
+  runp "kubectl -n istio-system logs $zt --since=2m | grep 'connection complete' | tail -1 | cut -c1-260"
+  note "ztunnel logs every connection (L4: identities, bytes) whether or not you ask; the waypoint logs every HTTP request once accessLogging is on."
+}
 check_1(){ expect "productpage answers 200 through the mesh" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s -o /dev/null -w '%{http_code}' http://productpage:9080/productpage | grep -q 200"; }
 check_2(){ expect "the bookinfo waypoint is Programmed" waypoint_ready; }
 check_3(){ page >/dev/null; sleep 8
   expect "Jaeger has a trace with 4 or more spans" sh -c "[ \$(kubectl --context $CTX -n bookinfo exec client -- curl -s '$J/traces?service=$(svc)&limit=1&lookback=2m' | jq '.data[0].spans | length') -ge 4 ]"; }
 check_4(){ expect "a span mentions ratings" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s '$J/traces?service=$(svc)&limit=1&lookback=2m' | jq -r '.data[0].spans[].operationName' | grep -q ratings"; }
+check_5(){ expect "the waypoint writes access logs for requests to productpage" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s -o /dev/null http://productpage:9080/productpage; sleep 3; kubectl --context $CTX -n bookinfo logs deploy/waypoint --since=5m | grep -q '\"GET /productpage'"; }
 lab_main "$@"

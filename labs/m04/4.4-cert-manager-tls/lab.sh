@@ -8,7 +8,7 @@ NETSHOOT=nicolaka/netshoot:v0.13
 HOST=shop.ckne.test
 lab_setup(){
   note "installing cert-manager $CERT_MANAGER_VERSION with Gateway API support ..."
-  helm repo add jetstack https://charts.jetstack.io >/dev/null 2>&1; helm repo update jetstack >/dev/null
+  helm_repo jetstack https://charts.jetstack.io
   helm --kube-context "$CTX" upgrade --install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
     --version "$CERT_MANAGER_VERSION" --set crds.enabled=true --set config.gatewayAPI.enabled=true --wait >/dev/null || echo "cert-manager install failed"
   k create deployment echo --image=$AGNHOST -- /agnhost netexec --http-port=8080 >/dev/null

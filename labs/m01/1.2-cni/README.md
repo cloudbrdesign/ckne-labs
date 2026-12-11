@@ -40,6 +40,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 | Step | File | Filled in at run time |
 |---|---|---|
 | 3. Write a CNI config on each node: ptp plugin + host-local IPAM for that node's pod CIDR | [`files/10-ckne-ptp.conflist`](files/10-ckne-ptp.conflist) | `${CIDR}` |
+| 7. MTU: the CNI config sets each pod's interface MTU, and a pod keeps the MTU it was created with | [`files/10-ckne-ptp-mtu1400.conflist`](files/10-ckne-ptp-mtu1400.conflist) | `${CIDR}` |
 <!-- files:end -->
 
 ## Tested

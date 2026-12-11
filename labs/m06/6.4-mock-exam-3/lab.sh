@@ -6,7 +6,7 @@
 #   bash lab.sh run     build, apply every reference solution, then grade (what our walkthrough video replays)
 LAB_ID=6.4; LAB_TITLE="Mock exam 3"; CLUSTER_PROFILE=full
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"
+DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"; mkdir -p "$ANS"
 AG=registry.k8s.io/e2e-test-images/agnhost:2.52
 NS_IMG=nicolaka/netshoot:v0.13
 BAD=ledger-db.corp.invalid

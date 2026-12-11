@@ -52,22 +52,26 @@ networking: {disableDefaultCNI: $cni, kubeProxyMode: $kp}
 nodes: [{role: control-plane}$(for _ in $(seq 1 "${KIND_WORKERS:-2}"); do printf ', {role: worker}'; done)]
 K
 }
+helm_repo(){ # $1 name $2 url: add (or refresh) a Helm chart repository; say so if it cannot be reached
+  helm repo list 2>/dev/null | grep -q "^$1[[:space:]]" || helm repo add "$1" "$2" >/dev/null || { echo "helm repo add $1 $2 failed"; return 1; }
+  helm repo update "$1" >/dev/null || echo "helm repo update $1 failed (using the cached index)"
+}
 install_cilium(){
-  helm repo add cilium https://helm.cilium.io >/dev/null 2>&1; helm repo update cilium >/dev/null
+  helm_repo cilium https://helm.cilium.io || return 1
   helm --kube-context "$CTX" upgrade --install cilium cilium/cilium --version "$CILIUM_VERSION" -n kube-system \
     --set kubeProxyReplacement=true --set k8sServiceHost="$CLUSTER-control-plane" --set k8sServicePort=6443 \
     --set cni.exclusive=false --set socketLB.hostNamespaceOnly=true --set hubble.relay.enabled=true \
     --set gatewayAPI.enabled=true ${CILIUM_EXTRA:-} --wait --timeout 8m >/dev/null
 }
 install_istio_ambient(){
-  helm repo add istio https://istio-release.storage.googleapis.com/charts >/dev/null 2>&1; helm repo update istio >/dev/null
-  for c in "istio-base istio/base" "istiod istio/istiod --set profile=ambient ${ISTIOD_EXTRA:-}" "istio-cni istio/cni --set profile=ambient" "ztunnel istio/ztunnel"; do
+  # Istio's charts come from its OCI registry ($ISTIO_CHARTS): no "helm repo add" needed
+  for c in "istio-base $ISTIO_CHARTS/base" "istiod $ISTIO_CHARTS/istiod --set profile=ambient ${ISTIOD_EXTRA:-}" "istio-cni $ISTIO_CHARTS/cni --set profile=ambient" "ztunnel $ISTIO_CHARTS/ztunnel"; do
     # shellcheck disable=SC2086
     helm --kube-context "$CTX" upgrade --install $c -n istio-system --create-namespace --version "$ISTIO_VERSION" --wait >/dev/null || return 1
   done
 }
 install_cert_manager(){
-  helm repo add jetstack https://charts.jetstack.io >/dev/null 2>&1; helm repo update jetstack >/dev/null
+  helm_repo jetstack https://charts.jetstack.io || return 1
   helm --kube-context "$CTX" upgrade --install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
     --version "$CERT_MANAGER_VERSION" --set crds.enabled=true --wait >/dev/null
 }

@@ -7,7 +7,7 @@
 LAB_ID=6.3; LAB_TITLE="Mock exam 2"; CLUSTER_PROFILE=full
 CILIUM_EXTRA="--set l2announcements.enabled=true --set k8sClientRateLimit.qps=10 --set k8sClientRateLimit.burst=20"
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"
+DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"; mkdir -p "$ANS"
 AG=registry.k8s.io/e2e-test-images/agnhost:2.52
 NS_IMG=nicolaka/netshoot:v0.13
 CDNS=registry.k8s.io/coredns/coredns:v1.12.1

@@ -32,6 +32,17 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - web-alias resolves as a CNAME to web.default.svc.cluster.local
 - web-headless has no ClusterIP and DNS returns 2 pod IPs
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 6. internalTrafficPolicy Local: a pod only reaches the endpoints on its own node | [`manifests/01-web-local.yaml`](manifests/01-web-local.yaml) |  |
+| 7. sessionAffinity ClientIP: every request from one client goes to the same pod | [`manifests/02-web-sticky.yaml`](manifests/02-web-sticky.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (68 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (74 s).

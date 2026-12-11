@@ -81,9 +81,9 @@ The Inference Extension CRDs, Istio's control plane with the extension switched 
 
 ```bash
 kubectl apply -f https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/manifests.yaml
-helm repo add istio https://istio-release.storage.googleapis.com/charts && helm repo update istio
-helm upgrade --install istio-base istio/base -n istio-system --create-namespace --version 1.30.8 --wait
-helm upgrade --install istiod istio/istiod -n istio-system --version 1.30.8 \
+# Istio's charts come from its OCI registry: no 'helm repo add' needed
+helm upgrade --install istio-base oci://gcr.io/istio-release/charts/base -n istio-system --create-namespace --version 1.30.8 --wait
+helm upgrade --install istiod oci://gcr.io/istio-release/charts/istiod -n istio-system --version 1.30.8 \
   --set pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true --set pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true --wait
 PRE=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
 cat <<EOF | kubectl apply -f -

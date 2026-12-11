@@ -7,9 +7,8 @@ NS=llm
 lab_setup(){
   note "installing the Inference Extension CRDs $GIE_VERSION and Istio $ISTIO_VERSION (istiod with the extension switched on) ..."
   k apply -f "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/$GIE_VERSION/manifests.yaml" >/dev/null || echo "CRD install failed"
-  helm repo add istio https://istio-release.storage.googleapis.com/charts >/dev/null 2>&1; helm repo update istio >/dev/null
-  helm --kube-context "$CTX" upgrade --install istio-base istio/base -n istio-system --create-namespace --version "$ISTIO_VERSION" --wait >/dev/null
-  helm --kube-context "$CTX" upgrade --install istiod istio/istiod -n istio-system --version "$ISTIO_VERSION" \
+  helm --kube-context "$CTX" upgrade --install istio-base "$ISTIO_CHARTS/base" -n istio-system --create-namespace --version "$ISTIO_VERSION" --wait >/dev/null
+  helm --kube-context "$CTX" upgrade --install istiod "$ISTIO_CHARTS/istiod" -n istio-system --version "$ISTIO_VERSION" \
     --set pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true --set pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true --wait >/dev/null || echo "istiod install failed"
   local PRE; PRE=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
   kapply manifests/01-lab-pool.yaml >/dev/null

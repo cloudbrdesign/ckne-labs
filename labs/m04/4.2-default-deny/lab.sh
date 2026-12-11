@@ -47,7 +47,7 @@ step_5(){ title "Allow one outside address with ipBlock; everything else outside
   sleep 3; table
   run k -n locked get networkpolicy
 }
-check_1(){ expect "a default-deny policy selects every pod in locked (Ingress and Egress)" sh -c "kubectl --context $CTX -n locked get networkpolicy default-deny -o jsonpath='{.spec.policyTypes}' | grep -q Egress"; }
+check_1(){ expect "a default-deny policy selects every pod in locked (Ingress and Egress)" sh -c "t=\$(kubectl --context $CTX -n locked get networkpolicy default-deny -o jsonpath='{.spec.podSelector} {.spec.policyTypes}'); echo \"\$t\" | grep -q '^{} ' && echo \"\$t\" | grep -q Ingress && echo \"\$t\" | grep -q Egress"; }
 check_2(){ expect "DNS works from locked/app" sh -c "kubectl --context $CTX -n locked exec app -- timeout 4 nslookup web.shop.svc.cluster.local"; }
 check_3(){ expect "locked/app reaches web.shop:8080" sh -c "kubectl --context $CTX -n locked exec app -- wget -qO- -T 3 http://web.shop:8080/hostname"; }
 check_4(){ expect "locked/app reaches the allowed outside server" sh -c "kubectl --context $CTX -n locked exec app -- wget -qO- -T 3 http://$(cip $EXT):8080/hostname"; }

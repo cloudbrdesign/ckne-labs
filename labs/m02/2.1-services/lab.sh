@@ -42,10 +42,36 @@ step_5(){ title "Headless (clusterIP: None): DNS returns the pod IPs themselves"
   run k exec client -- nslookup web-headless.default.svc.cluster.local
   run k get pods -l app=web -o wide
 }
+hits(){ k exec "$1" -- sh -c "for i in \$(seq 1 ${3:-10}); do wget -qO- -T 2 http://$2/hostname; echo; done" 2>/dev/null | grep . | sort | uniq -c; }
+step_6(){ title "internalTrafficPolicy Local: a pod only reaches the endpoints on its own node"
+  run k get pods -l app=web -o wide
+  local NEAR; NEAR=$(k get pods -l app=web -o jsonpath='{.items[0].spec.nodeName}')
+  k delete pod near far --ignore-not-found --wait=true >/dev/null 2>&1
+  run k run near --image=busybox:1.36.1 --overrides="{\"spec\":{\"nodeName\":\"$NEAR\"}}" -- sleep 3600
+  run k run far --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-control-plane"}}' -- sleep 3600
+  k wait --for=condition=Ready pod/near pod/far --timeout=120s >/dev/null
+  applyy manifests/01-web-local.yaml
+  sleep 3
+  echo "10 requests to web-local from near (on $NEAR), counted by the pod that answered:"; hits near web-local
+  echo "the same from near to web (Cluster, the default):"; hits near web
+  runp "kubectl exec far -- wget -qO- -T 3 http://web-local/hostname || echo '(no answer: no web pod on ckne-control-plane)'"
+  note "Local keeps traffic on the node (no extra hop), but a node with no ready endpoint drops it: there is no fallback."
+}
+step_7(){ title "sessionAffinity ClientIP: every request from one client goes to the same pod"
+  echo "20 requests from client to web (no affinity):"; hits client web 20
+  applyy manifests/02-web-sticky.yaml
+  sleep 3
+  echo "20 requests from client to web-sticky:"; hits client web-sticky 20
+  run k get svc web-sticky -o jsonpath='{.spec.sessionAffinity} {.spec.sessionAffinityConfig.clientIP.timeoutSeconds}s{"\n"}'
+  note "kube-proxy remembers which pod each client IP used, for timeoutSeconds after its last request. Affinity is by source IP, so clients behind one NAT address all stick to the same pod."
+}
 check_1(){ expect "Service web is a ClusterIP Service on port 80" sh -c "[ \"\$(kubectl --context $CTX get svc web -o jsonpath='{.spec.type} {.spec.ports[0].port}')\" = 'ClusterIP 80' ]"; }
 check_2(){ expect "pod client reaches web by name" k exec client -- wget -qO- -T 3 http://web/hostname; }
 check_3(){ expect "web-np answers on a worker node's IP and NodePort" sh -c "docker exec ckne-control-plane curl -sf -m 3 http://$(nodeip ckne-worker2):$(nodeport web-np 2>/dev/null)/hostname"; }
 check_4(){ expect "web-lb is type LoadBalancer and has a NodePort" sh -c "[ \"\$(kubectl --context $CTX get svc web-lb -o jsonpath='{.spec.type}')\" = LoadBalancer ] && [ -n \"\$(kubectl --context $CTX get svc web-lb -o jsonpath='{.spec.ports[0].nodePort}')\" ]"; }
 check_5(){ expect "web-alias resolves as a CNAME to web.default.svc.cluster.local" sh -c "kubectl --context $CTX exec client -- nslookup web-alias.default.svc.cluster.local | grep -q 'canonical name = web.default.svc.cluster.local'"; }
 check_6(){ expect "web-headless has no ClusterIP and DNS returns 2 pod IPs" sh -c "[ \"\$(kubectl --context $CTX get svc web-headless -o jsonpath='{.spec.clusterIP}')\" = None ] && [ \$(kubectl --context $CTX exec client -- nslookup web-headless.default.svc.cluster.local | grep -c '^Address: 10\.244\.') -ge 2 ]"; }
+check_7(){ expect "web-local is internalTrafficPolicy Local and near only reaches the web pod on its node" sh -c "[ \"\$(kubectl --context $CTX get svc web-local -o jsonpath='{.spec.internalTrafficPolicy}')\" = Local ] && n=\$(kubectl --context $CTX get pod near -o jsonpath='{.spec.nodeName}') && for i in 1 2 3 4 5 6; do h=\$(kubectl --context $CTX exec near -- wget -qO- -T 2 http://web-local/hostname) || exit 1; [ \"\$(kubectl --context $CTX get pod \$h -o jsonpath='{.spec.nodeName}')\" = \$n ] || exit 1; done"; }
+check_8(){ expect "far (a node with no web pod) gets no answer from web-local" sh -c "! kubectl --context $CTX exec far -- wget -qO- -T 2 http://web-local/hostname"; }
+check_9(){ expect "web-sticky has sessionAffinity ClientIP and 10 requests from client reach one pod" sh -c "[ \"\$(kubectl --context $CTX get svc web-sticky -o jsonpath='{.spec.sessionAffinity}')\" = ClientIP ] && [ \$(kubectl --context $CTX exec client -- sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do wget -qO- -T 2 http://web-sticky/hostname; echo; done' | grep . | sort -u | wc -l) = 1 ]"; }
 lab_main "$@"

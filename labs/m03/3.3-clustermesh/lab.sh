@@ -72,7 +72,37 @@ step_5(){ title "Prefer local, fail over to remote"
   printf '%s$ kubectl exec client -- wget ... x20%s\n' "$Y" "$N"; hits
   note "No local backends left: the same Service name now reaches ckne2."
 }
+step_6(){ title "The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name"
+  printf '%s$ helm upgrade cilium cilium/cilium -n kube-system --reuse-values --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true   %s# in each cluster\n' "$Y" "$N"
+  local c; for c in "$CTX" "$CTX2"; do
+    helm --kube-context "$c" upgrade cilium cilium/cilium --version "$CILIUM_VERSION" -n kube-system --reuse-values \
+      --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true --wait --timeout 6m >/dev/null || echo "helm upgrade failed on ${c#kind-}"
+    kubectl --context "$c" -n kube-system rollout restart ds/cilium deploy/cilium-operator deploy/clustermesh-apiserver >/dev/null
+  done
+  for c in "$CTX" "$CTX2"; do kubectl --context "$c" -n kube-system rollout status ds/cilium --timeout=5m >/dev/null
+    kubectl --context "$c" -n kube-system rollout status deploy/cilium-operator --timeout=5m >/dev/null; done
+  local i; for i in $(seq 1 40); do k get crd serviceexports.multicluster.x-k8s.io >/dev/null 2>&1 && k2 get crd serviceexports.multicluster.x-k8s.io >/dev/null 2>&1 && break; sleep 3; done
+  run k get crd serviceexports.multicluster.x-k8s.io serviceimports.multicluster.x-k8s.io
+  note "A new app, orders, in both clusters: a Deployment, a Service, and a ServiceExport with the same name and namespace."
+  printf '%s$ kubectl apply -f orders-ckne.yaml   %s# Deployment + Service + ServiceExport orders\n' "$Y" "$N"
+  printf '%s$ kubectl --context %s apply -f orders-ckne2.yaml%s\n' "$Y" "$CTX2" "$N"
+  kapply manifests/03-orders-ckne.yaml >/dev/null; render manifests/04-orders-ckne2.yaml | k2 apply -f - >/dev/null
+  k rollout status deploy/orders --timeout=120s >/dev/null; k2 rollout status deploy/orders --timeout=120s >/dev/null
+  for i in $(seq 1 40); do k get serviceimport orders >/dev/null 2>&1 &&
+    [ "$(k exec client -- sh -c 'for j in 1 2 3 4 5 6 7 8 9 10; do wget -qO- -T 2 http://orders.default.svc.clusterset.local/hostname; echo; done' 2>/dev/null | grep -c '^ckne2-orders')" -gt 0 ] && break; sleep 3; done
+  run k get serviceexport orders
+  run k get serviceimport orders
+  runp "kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | grep -n clusterset"
+  run k exec client -- nslookup orders.default.svc.clusterset.local
+  printf '%s$ kubectl exec client -- wget -qO- http://orders.default.svc.clusterset.local/hostname   %s# x20\n' "$Y" "$N"
+  k exec client -- sh -c 'for i in $(seq 1 20); do wget -qO- -T 2 http://orders.default.svc.clusterset.local/hostname; echo; done' | sort | uniq -c
+  printf '%s$ kubectl exec client -- wget -qO- http://orders.default.svc.cluster.local/hostname   %s# x20\n' "$Y" "$N"
+  k exec client -- sh -c 'for i in $(seq 1 20); do wget -qO- -T 2 http://orders.default.svc.cluster.local/hostname; echo; done' | sort | uniq -c
+  note "Same backends as a global Service, but through the Kubernetes standard API: cluster.local stays this cluster, clusterset.local is every cluster that exports orders."
+}
 check_1(){ expect "cluster ckne sees 1/1 remote clusters ready" sh -c "kubectl --context $CTX -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status | grep -q 'ClusterMesh:.*1/1 remote clusters ready'"; }
 check_2(){ expect "Service echo is global in both clusters" sh -c "[ \"\$(kubectl --context $CTX get svc echo -o jsonpath='{.metadata.annotations.service\.cilium\.io/global}')\" = true ] && [ \"\$(kubectl --context $CTX2 get svc echo -o jsonpath='{.metadata.annotations.service\.cilium\.io/global}')\" = true ]"; }
 check_3(){ expect "a client in ckne reaches echo pods in ckne2 through the global Service" sh -c "kubectl --context $CTX exec client -- sh -c 'for i in 1 2 3 4 5 6; do wget -qO- -T 2 http://echo/hostname; echo; done' | grep -q '^ckne2-echo'"; }
+check_4(){ expect "ckne has a ServiceImport for orders (exported from both clusters)" k get serviceimport orders; }
+check_5(){ expect "orders.default.svc.clusterset.local reaches orders pods in both clusters" sh -c "o=\$(kubectl --context $CTX exec client -- sh -c 'for i in \$(seq 1 20); do wget -qO- -T 2 http://orders.default.svc.clusterset.local/hostname; echo; done'); echo \"\$o\" | grep -q '^ckne-orders' && echo \"\$o\" | grep -q '^ckne2-orders'"; }
 lab_main "$@"

@@ -40,6 +40,8 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 | Setup | [`manifests/02-echo-ckne2.yaml`](manifests/02-echo-ckne2.yaml) |  |
 | 3. Turn on Cluster Mesh in both clusters and list the members | [`files/clustermesh-values.yaml`](files/clustermesh-values.yaml) | `${APISERVER_IP}`, `${CKNE2_IP}`, `${CKNE_IP}`, `${MESH_NODEPORT}` |
 | 3. Turn on Cluster Mesh in both clusters and list the members | [`files/clustermesh.yaml`](files/clustermesh.yaml) | `${CKNE2_IP}`, `${CKNE_IP}` |
+| 6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name | [`manifests/03-orders-ckne.yaml`](manifests/03-orders-ckne.yaml) |  |
+| 6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name | [`manifests/04-orders-ckne2.yaml`](manifests/04-orders-ckne2.yaml) |  |
 <!-- files:end -->
 
 ## Tested

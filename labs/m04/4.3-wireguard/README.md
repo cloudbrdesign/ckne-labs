@@ -38,6 +38,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 | Step | File | Filled in at run time |
 |---|---|---|
 | Setup | [`manifests/01-server.yaml`](manifests/01-server.yaml) |  |
+| 6. Node to node: traffic between the nodes themselves is still in clear text, until nodeEncryption | [`manifests/02-hostweb.yaml`](manifests/02-hostweb.yaml) |  |
 <!-- files:end -->
 
 ## Tested

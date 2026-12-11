@@ -39,6 +39,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 | Cluster (Helm values used when the lab creates its cluster) | [`files/istiod-values.yaml`](files/istiod-values.yaml) |  |
 | 2. Add a waypoint and turn on tracing for the whole mesh | [`manifests/01-waypoint-and-tracing.yaml`](manifests/01-waypoint-and-tracing.yaml) |  |
 | 4. Make ratings slow: a 2-second delay injected at the waypoint | [`manifests/02-ratings-delay.yaml`](manifests/02-ratings-delay.yaml) |  |
+| 6. Access logs: one line per request, written by the waypoint's Envoy | [`manifests/03-mesh-default-access-logs.yaml`](manifests/03-mesh-default-access-logs.yaml) |  |
 <!-- files:end -->
 
 ## Tested
@@ -88,11 +89,11 @@ meshConfig:
   - name: jaeger
     opentelemetry: {port: 4317, service: jaeger-collector.istio-system.svc.cluster.local}
 EOF
-helm repo add istio https://istio-release.storage.googleapis.com/charts && helm repo update istio
-helm upgrade --install istio-base istio/base -n istio-system --create-namespace --version 1.30.8 --wait
-helm upgrade --install istiod istio/istiod -n istio-system --version 1.30.8 --set profile=ambient -f tracing-values.yaml --wait
-helm upgrade --install istio-cni istio/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
-helm upgrade --install ztunnel istio/ztunnel -n istio-system --version 1.30.8 --wait
+# Istio's charts come from its OCI registry: no 'helm repo add' needed
+helm upgrade --install istio-base oci://gcr.io/istio-release/charts/base -n istio-system --create-namespace --version 1.30.8 --wait
+helm upgrade --install istiod oci://gcr.io/istio-release/charts/istiod -n istio-system --version 1.30.8 --set profile=ambient -f tracing-values.yaml --wait
+helm upgrade --install istio-cni oci://gcr.io/istio-release/charts/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
+helm upgrade --install ztunnel oci://gcr.io/istio-release/charts/ztunnel -n istio-system --version 1.30.8 --wait
 kubectl apply -f https://raw.githubusercontent.com/istio/istio/1.30.8/samples/addons/jaeger.yaml
 kubectl create namespace bookinfo
 kubectl label namespace bookinfo istio.io/dataplane-mode=ambient

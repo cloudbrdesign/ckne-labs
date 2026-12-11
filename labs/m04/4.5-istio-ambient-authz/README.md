@@ -43,6 +43,8 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 | 4. AuthorizationPolicy: only the frontend identity may call ledger | [`manifests/03-ledger-allow-frontend.yaml`](manifests/03-ledger-allow-frontend.yaml) |  |
 | 5. How it fails: an HTTP rule that ztunnel can't evaluate denies everyone | [`manifests/04-ledger-allow-frontend.yaml`](manifests/04-ledger-allow-frontend.yaml) |  |
 | 5. How it fails: an HTTP rule that ztunnel can't evaluate denies everyone | [`manifests/05-ledger-allow-frontend.yaml`](manifests/05-ledger-allow-frontend.yaml) |  |
+| 6. A waypoint enforces the L7 rule: frontend may only GET | [`manifests/06-waypoint.yaml`](manifests/06-waypoint.yaml) |  |
+| 6. A waypoint enforces the L7 rule: frontend may only GET | [`manifests/07-ledger-l7.yaml`](manifests/07-ledger-l7.yaml) |  |
 <!-- files:end -->
 
 ## Tested
@@ -85,11 +87,11 @@ kubectl get nodes -o wide
 Istio in ambient mode, then a `bank` namespace with a ledger service and two clients with their own service accounts, a `legacy` namespace outside the mesh, and a tcpdump pod on ledger's node.
 
 ```bash
-helm repo add istio https://istio-release.storage.googleapis.com/charts && helm repo update istio
-helm upgrade --install istio-base istio/base -n istio-system --create-namespace --version 1.30.8 --wait
-helm upgrade --install istiod istio/istiod -n istio-system --version 1.30.8 --set profile=ambient --wait
-helm upgrade --install istio-cni istio/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
-helm upgrade --install ztunnel istio/ztunnel -n istio-system --version 1.30.8 --wait
+# Istio's charts come from its OCI registry: no 'helm repo add' needed
+helm upgrade --install istio-base oci://gcr.io/istio-release/charts/base -n istio-system --create-namespace --version 1.30.8 --wait
+helm upgrade --install istiod oci://gcr.io/istio-release/charts/istiod -n istio-system --version 1.30.8 --set profile=ambient --wait
+helm upgrade --install istio-cni oci://gcr.io/istio-release/charts/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
+helm upgrade --install ztunnel oci://gcr.io/istio-release/charts/ztunnel -n istio-system --version 1.30.8 --wait
 kubectl create ns bank; kubectl create ns legacy
 kubectl -n bank create serviceaccount ledger; kubectl -n bank create serviceaccount frontend; kubectl -n bank create serviceaccount intruder
 cat <<'EOF' | kubectl apply -f -
