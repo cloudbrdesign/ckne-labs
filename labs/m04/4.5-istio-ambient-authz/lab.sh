@@ -26,14 +26,15 @@ call(){ k -n "${1%/*}" exec "${1#*/}" -- timeout 8 wget -qO- -T 3 "http://ledger
 matrix(){ local c; printf '%-16s %s\n' CLIENT "-> ledger.bank:8080"
   for c in $CLIENTS; do printf '%-16s %s\n' "$c" "$(call "$c" >/dev/null && echo allowed || echo denied)"; done; }
 CAP=$(mktemp)
-capture(){ k exec tcpdump -- sh -c "timeout 8 tcpdump -ni any -A -s0 'tcp port 8080 or tcp port 15008' 2>/dev/null" > "$CAP" &
+lip(){ k -n bank get pod -l app=ledger -o jsonpath='{.items[0].status.podIP}'; }   # only ledger's traffic: other pods on ckne-worker2 (CoreDNS's liveness probes) also use port 8080
+capture(){ k exec tcpdump -- sh -c "timeout 8 tcpdump -ni any -A -s0 'host $(lip) and (tcp port 8080 or tcp port 15008)' 2>/dev/null" > "$CAP" &
   sleep 2; local i; for i in 1 2 3; do call bank/frontend >/dev/null; sleep 0.5; done; wait; }
 summary(){ printf 'packets to port 8080: %s   to port 15008 (HBONE): %s   lines containing "%s": %s\n' \
   "$(grep -c ' IP .*\.8080: ' "$CAP")" "$(grep -c ' IP .*\.15008: ' "$CAP")" "$SECRET" "$(grep -c "$SECRET" "$CAP")"; }
 step_1(){ title "Before the mesh: everyone reaches ledger, in clear text"
   run k get pods -n bank -o wide
   matrix
-  printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "tcp port 8080 or tcp port 15008"   %s# on ckne-worker2, while frontend calls ledger\n' "$Y" "$N"
+  printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "host %s and (tcp port 8080 or tcp port 15008)"   %s# on ckne-worker2, ledger'"'"'s pod IP, while frontend calls ledger\n' "$Y" "$(lip)" "$N"
   capture; grep -m1 "$SECRET" "$CAP" | cut -c1-110; summary
 }
 enrolled(){ local p; p=$(k -n bank get pods -o jsonpath='{range .items[*]}{.metadata.annotations.ambient\.istio\.io/redirection}{"\n"}{end}')
@@ -45,8 +46,8 @@ step_2(){ title "Join the mesh: one namespace label, and ztunnel carries the tra
   local i; for i in $(seq 1 60); do enrolled && break; sleep 2; done
   for i in $(seq 1 10); do call bank/frontend >/dev/null && break; sleep 1; done; sleep 2
   runp "kubectl -n bank get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,REDIRECTION:.metadata.annotations.ambient\\.istio\\.io/redirection'"
-  note "istio-cni marks a pod with ambient.istio.io/redirection=enabled once it has sent the pod's traffic to ztunnel. Until then the pod still talks plain TCP: capture before that and you can catch packets to port 8080."
-  printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "tcp port 8080 or tcp port 15008"%s\n' "$Y" "$N"
+  note "istio-cni marks a pod with ambient.istio.io/redirection=enabled once it has sent the pod's traffic to ztunnel. Until then the pod still talks plain TCP."
+  printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "host %s and (tcp port 8080 or tcp port 15008)"%s\n' "$Y" "$(lip)" "$N"
   capture; grep -m2 ' IP .*\.15008: ' "$CAP" | cut -c1-110; summary
   local zt; zt=$(k -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName=ckne-worker2 -o name)
   runp "kubectl -n istio-system logs $zt --since=2m | grep 'connection complete' | grep -o 'src.identity=\"[^\"]*\"\|dst.identity=\"[^\"]*\"' | sort -u"
