@@ -32,13 +32,13 @@ step_1(){ title "No policy yet: every client may call api, any method, any path"
 }
 step_2(){ title "L3/L4: allow only web and admin, on port 8080"
   applyy manifests/02-api-l4.yaml
-  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec attacker -- curl -s -o /dev/null -m 2 -w '%{http_code}' http://api:8080/hostname)\" = 000 ]"
+  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec attacker -- curl -s -o /dev/null -m 2 -w '%{http_code}' http://api:8080/hostname 2>/dev/null)\" = 000 ]"
   table
   note "attacker gets 000: its packets are dropped, there is no answer at all. web and admin still reach every path: L4 knows ports, not URLs."
 }
 step_3(){ title "L7: web may only GET /hostname and /echo; admin must send X-Team: platform"
   applyy manifests/03-api-l7.yaml
-  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec web-1 -- curl -s -o /dev/null -m 3 -w '%{http_code}' http://api:8080/clientip)\" = 403 ]"
+  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec web-1 -- curl -s -o /dev/null -m 3 -w '%{http_code}' http://api:8080/clientip 2>/dev/null)\" = 403 ]"
   table
   note "403 = refused by Cilium's Envoy proxy, not by the app. Paths are regular expressions matched against the whole path (/echo.* also covers the query). attacker is still dropped at L3."
   runp "kubectl -n kube-system exec ds/cilium -c cilium-agent -- hubble observe --server $(RELAY) --namespace shop --http-status 403 --last 2"
@@ -46,7 +46,7 @@ step_3(){ title "L7: web may only GET /hostname and /echo; admin must send X-Tea
 step_4(){ title "Explicit deny: quarantine one web pod; the deny wins over every allow"
   applyy manifests/04-deny-quarantined.yaml
   run k -n shop label pod web-2 quarantine=true
-  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec web-2 -- curl -s -o /dev/null -m 2 -w '%{http_code}' http://api:8080/hostname)\" = 000 ]"
+  settle sh -c "[ \"\$(kubectl --context $CTX -n shop exec web-2 -- curl -s -o /dev/null -m 2 -w '%{http_code}' http://api:8080/hostname 2>/dev/null)\" = 000 ]"
   table
   note "web-2 still matches the allow rule for app=web, but ingressDeny is checked first: deny beats allow, whatever order the policies were written in. Deny rules work at L3/L4 only (no HTTP rules)."
   runp "kubectl -n kube-system exec ds/cilium -c cilium-agent -- hubble observe --server $(RELAY) --verdict DROPPED --from-pod shop/web-2 --last 2"
