@@ -23,6 +23,7 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 4. Route each node's pod CIDR to that node (the part a real CNI automates)
 5. Nodes turn Ready; CoreDNS starts
 6. Two pods on different nodes reach each other directly, without NAT
+7. MTU: the CNI config sets each pod's interface MTU, and a pod keeps the MTU it was created with
 
 ## What the check looks for
 
@@ -31,6 +32,7 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - CoreDNS is available
 - pod a (ckne-worker) can ping pod b (ckne-worker2)
 - pod b sees pod a's own IP as the source, not a node IP (no NAT)
+- pod c (created after the change) has MTU 1400 on eth0
 
 <!-- files:start -->
 ## Files
@@ -45,7 +47,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (50 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (41 s).
+18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (50 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (41 s). Step 7 (MTU) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (41 s, job 161).
 
 ## Walkthrough: copy, paste, compare
 
@@ -264,15 +266,57 @@ pod a is 10.244.1.2; a connection from a arrives at b from: 10.244.1.2
 
 **What to look for:** `/clientip` answers with **pod a's own IP** (the same address `ip addr` shows in a): the request crossed nodes without address translation. That's the Kubernetes network model's no-NAT rule.
 
-### 7. Check your work
+### 7. MTU: the CNI config sets each pod's interface MTU, and a pod keeps the MTU it was created with
 
-Grade the cluster the way an exam task is graded. The check looks for Ready nodes, a CNI config on every node, CoreDNS available, a working ping, and no NAT between the pods.
+Our config sets `"mtu": 1500`, the same as the node's `eth0`. An overlay needs a smaller pod MTU (VXLAN adds 50 bytes to each packet), so here we lower it to 1400 on ckne-worker. The new config is [`files/10-ckne-ptp-mtu1400.conflist`](files/10-ckne-ptp-mtu1400.conflist): the same file as in step 3 with `"mtu": 1400`. Then we start a new pod c next to pod a. Run these from this lab's folder (`labs/m01/1.2-cni`).
+
+```bash
+docker exec ckne-worker cat /sys/class/net/eth0/mtu
+kubectl exec a -- cat /sys/class/net/eth0/mtu
+cidr=$(kubectl get node ckne-worker -o jsonpath='{.spec.podCIDR}')
+sed "s|\${CIDR}|$cidr|" files/10-ckne-ptp-mtu1400.conflist | docker exec -i ckne-worker sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
+docker exec ckne-worker sh -c 'grep -o "\"mtu\": [0-9]*" /etc/cni/net.d/10-ckne-ptp.conflist'
+kubectl run c --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 3600
+kubectl wait --for=condition=Ready pod/c --timeout=120s
+kubectl exec c -- cat /sys/class/net/eth0/mtu
+kubectl exec a -- cat /sys/class/net/eth0/mtu
+kubectl exec c -- ping -c 1 -s 1372 $(kubectl get pod b -o jsonpath='{.status.podIP}')
+```
+
+Our output (job 161, 11 Dec 2026: a later run than the steps above, so pod b has another IP):
+
+```text
+$ docker exec ckne-worker cat /sys/class/net/eth0/mtu
+1500
+$ kubectl exec a -- cat /sys/class/net/eth0/mtu
+1500
+$ docker exec ckne-worker sh -c 'grep -o "\"mtu\": [0-9]*" /etc/cni/net.d/10-ckne-ptp.conflist'
+"mtu": 1400
+$ kubectl run c --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 3600
+pod/c created
+$ kubectl exec c -- cat /sys/class/net/eth0/mtu
+1400
+$ kubectl exec a -- cat /sys/class/net/eth0/mtu
+1500
+$ kubectl exec c -- ping -c 1 -s 1372 10.244.1.2
+PING 10.244.1.2 (10.244.1.2): 1372 data bytes
+1380 bytes from 10.244.1.2: seq=0 ttl=62 time=0.143 ms
+--- 10.244.1.2 ping statistics ---
+1 packets transmitted, 1 packets received, 0% packet loss
+round-trip min/avg/max = 0.143/0.143/0.143 ms
+```
+
+**What to look for:** c has **1400** and a still has **1500**, on the same node with the same config file. The plugin sets the MTU only when it creates a pod's interface, so a running pod keeps its MTU until it is recreated. The ping is 1400 bytes in all: 1372 bytes of data plus 8 for ICMP and 20 for IP. Cilium sets the pod MTU for you (Helm value `mtu`).
+
+### 8. Check your work
+
+Grade the cluster the way an exam task is graded. The check looks for Ready nodes, a CNI config on every node, CoreDNS available, a working ping, no NAT between the pods, and MTU 1400 in pod c.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 161, 11 Dec 2026):
 
 ```text
 PASS  all nodes Ready
@@ -281,8 +325,9 @@ PASS  ckne-worker has a CNI config in /etc/cni/net.d
 PASS  ckne-worker2 has a CNI config in /etc/cni/net.d
 PASS  CoreDNS is available
 PASS  pod a (ckne-worker) can ping pod b (ckne-worker2)
-PASS  pod b sees pod a's own IP (10.244.1.2) as the source, not a node IP (no NAT)
-7 passed, 0 failed
+PASS  pod b sees pod a's own IP (10.244.2.2) as the source, not a node IP (no NAT)
+PASS  pod c (created after the change) has MTU 1400 on eth0
+8 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.

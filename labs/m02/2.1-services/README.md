@@ -22,6 +22,8 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 3. LoadBalancer: asks for an external load balancer; with none installed, it stays pending
 4. ExternalName: a DNS alias (CNAME), no proxying and no endpoints
 5. Headless (clusterIP: None): DNS returns the pod IPs themselves
+6. internalTrafficPolicy Local: a pod only reaches the endpoints on its own node
+7. sessionAffinity ClientIP: every request from one client goes to the same pod
 
 ## What the check looks for
 
@@ -31,6 +33,9 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - web-lb is type LoadBalancer and has a NodePort
 - web-alias resolves as a CNAME to web.default.svc.cluster.local
 - web-headless has no ClusterIP and DNS returns 2 pod IPs
+- web-local is internalTrafficPolicy Local and near only reaches the web pod on its node
+- far (a node with no web pod) gets no answer from web-local
+- web-sticky has sessionAffinity ClientIP and 10 requests from client reach one pod
 
 <!-- files:start -->
 ## Files
@@ -45,7 +50,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (68 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (74 s).
+18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (68 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (74 s). Steps 6 and 7 (internalTrafficPolicy, sessionAffinity) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (73 s, job 161).
 
 ## Walkthrough: copy, paste, compare
 
@@ -229,15 +234,98 @@ web-5bfd9679bc-t7sk5   1/1     Running   0          16s   10.244.3.2   ckne-work
 
 **What to look for:** `CLUSTER-IP None`, and one `Address:` line per pod, matching the pod IPs.
 
-### 6. Check your work
+### 6. internalTrafficPolicy Local: a pod only reaches the endpoints on its own node
 
-Grade the cluster the way an exam task is graded. The check looks for each Service type and tests it the way a client would use it.
+Two test pods: near runs on the node of the first web pod, and far runs on ckne-control-plane, which has no web pod. Then a second Service for the same pods, [`manifests/01-web-local.yaml`](manifests/01-web-local.yaml), with `internalTrafficPolicy: Local`. Run these from this lab's folder (`labs/m02/2.1-services`).
+
+```bash
+kubectl get pods -l app=web -o wide
+NEAR=$(kubectl get pods -l app=web -o jsonpath='{.items[0].spec.nodeName}')
+kubectl run near --image=busybox:1.36.1 --overrides="{\"spec\":{\"nodeName\":\"$NEAR\"}}" -- sleep 3600
+kubectl run far --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-control-plane"}}' -- sleep 3600
+kubectl wait --for=condition=Ready pod/near pod/far --timeout=120s
+kubectl apply -f manifests/01-web-local.yaml
+# 10 requests from near, counted by the pod that answered: first web-local, then web
+kubectl exec near -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://web-local/hostname; echo; done' | sort | uniq -c
+kubectl exec near -- sh -c 'for i in $(seq 1 10); do wget -qO- -T 2 http://web/hostname; echo; done' | sort | uniq -c
+kubectl exec far -- wget -qO- -T 3 http://web-local/hostname || echo '(no answer: no web pod on ckne-control-plane)'
+```
+
+Our output (job 161, 11 Dec 2026: a later run than the steps above, so names and IPs differ):
+
+```text
+$ kubectl get pods -l app=web -o wide
+NAME                   READY   STATUS    RESTARTS   AGE   IP           NODE           NOMINATED NODE   READINESS GATES
+web-5bfd9679bc-bbfkv   1/1     Running   0          14s   10.244.2.2   ckne-worker    <none>           <none>
+web-5bfd9679bc-g66h8   1/1     Running   0          14s   10.244.1.2   ckne-worker2   <none>           <none>
+$ kubectl run near --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 3600
+pod/near created
+$ kubectl run far --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-control-plane"}}' -- sleep 3600
+pod/far created
+$ kubectl apply -f manifests/01-web-local.yaml
+    apiVersion: v1
+    kind: Service
+    metadata: {name: web-local}
+    spec:
+      selector: {app: web}
+      ports: [{port: 80, targetPort: 8080}]
+      internalTrafficPolicy: Local
+10 requests to web-local from near (on ckne-worker), counted by the pod that answered:
+     10 web-5bfd9679bc-bbfkv
+the same from near to web (Cluster, the default):
+      6 web-5bfd9679bc-bbfkv
+      4 web-5bfd9679bc-g66h8
+$ kubectl exec far -- wget -qO- -T 3 http://web-local/hostname || echo '(no answer: no web pod on ckne-control-plane)'
+wget: download timed out
+command terminated with exit code 1
+(no answer: no web pod on ckne-control-plane)
+```
+
+**What to look for:** through web-local, all 10 answers come from the web pod on near's own node. Through web (`Cluster`, the default) they are spread over both pods. far gets **no answer**: with `Local`, a node with no ready endpoint drops the traffic, and there is no fallback to other nodes. Local saves a hop, but only use it where every client node runs an endpoint (a DaemonSet, for example).
+
+### 7. sessionAffinity ClientIP: every request from one client goes to the same pod
+
+A third Service for the same pods, [`manifests/02-web-sticky.yaml`](manifests/02-web-sticky.yaml), with `sessionAffinity: ClientIP` and a 600 s timeout.
+
+```bash
+kubectl exec client -- sh -c 'for i in $(seq 1 20); do wget -qO- -T 2 http://web/hostname; echo; done' | sort | uniq -c
+kubectl apply -f manifests/02-web-sticky.yaml
+kubectl exec client -- sh -c 'for i in $(seq 1 20); do wget -qO- -T 2 http://web-sticky/hostname; echo; done' | sort | uniq -c
+kubectl get svc web-sticky -o jsonpath='{.spec.sessionAffinity} {.spec.sessionAffinityConfig.clientIP.timeoutSeconds}s{"\n"}'
+```
+
+Our output (job 161):
+
+```text
+20 requests from client to web (no affinity):
+     10 web-5bfd9679bc-bbfkv
+     10 web-5bfd9679bc-g66h8
+$ kubectl apply -f manifests/02-web-sticky.yaml
+    apiVersion: v1
+    kind: Service
+    metadata: {name: web-sticky}
+    spec:
+      selector: {app: web}
+      ports: [{port: 80, targetPort: 8080}]
+      sessionAffinity: ClientIP
+      sessionAffinityConfig: {clientIP: {timeoutSeconds: 600}}
+20 requests from client to web-sticky:
+     20 web-5bfd9679bc-g66h8
+$ kubectl get svc web-sticky -o jsonpath='{.spec.sessionAffinity} {.spec.sessionAffinityConfig.clientIP.timeoutSeconds}s{"\n"}'
+ClientIP 600s
+```
+
+**What to look for:** without affinity the 20 requests are spread over both pods; with `ClientIP` all 20 go to **one** pod. kube-proxy remembers which pod each client IP used, until `timeoutSeconds` after that client's last request. Affinity is by source IP, so clients behind one NAT address all stick to the same pod.
+
+### 8. Check your work
+
+Grade the cluster the way an exam task is graded. The check looks for each Service type and tests it the way a client would use it, including the two traffic policies.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 161, 11 Dec 2026):
 
 ```text
 PASS  Service web is a ClusterIP Service on port 80
@@ -246,7 +334,10 @@ PASS  web-np answers on a worker node's IP and NodePort
 PASS  web-lb is type LoadBalancer and has a NodePort
 PASS  web-alias resolves as a CNAME to web.default.svc.cluster.local
 PASS  web-headless has no ClusterIP and DNS returns 2 pod IPs
-6 passed, 0 failed
+PASS  web-local is internalTrafficPolicy Local and near only reaches the web pod on its node
+PASS  far (a node with no web pod) gets no answer from web-local
+PASS  web-sticky has sessionAffinity ClientIP and 10 requests from client reach one pod
+9 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.

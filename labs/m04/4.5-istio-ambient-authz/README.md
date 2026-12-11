@@ -22,6 +22,7 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 3. PeerAuthentication STRICT: only mTLS is accepted in bank
 4. AuthorizationPolicy: only the frontend identity may call ledger
 5. How it fails: an HTTP rule that ztunnel can't evaluate denies everyone
+6. A waypoint enforces the L7 rule: frontend may only GET
 
 ## What the check looks for
 
@@ -30,6 +31,8 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - intruder (sa intruder) is denied
 - oldapp (outside the mesh) is denied
 - frontend's request is not visible in clear text on ckne-worker2
+- the bank waypoint is Programmed and Service ledger uses it
+- frontend's GET is allowed, its POST is refused by the waypoint (403)
 
 <!-- files:start -->
 ## Files
@@ -49,7 +52,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (274 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (253 s).
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (274 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (253 s). Step 6 (waypoint L7 rule) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (358 s, job 169), with Istio's charts from its OCI registry.
 
 ## Walkthrough: copy, paste, compare
 
@@ -342,15 +345,82 @@ legacy/oldapp    denied
 
 **What to look for:** everyone denied with the L7 rule, frontend allowed again after the fix.
 
-### 6. Check your work
+### 6. A waypoint enforces the L7 rule: frontend may only GET
 
-Grade the cluster the way an exam task is graded. The check looks for bank in the mesh, frontend allowed, intruder and oldapp denied, and no clear text on the wire.
+Step 5 showed that ztunnel can't evaluate `methods`. A waypoint can: it is an Envoy proxy for the namespace, deployed from a Gateway with class `istio-waypoint` ([`manifests/06-waypoint.yaml`](manifests/06-waypoint.yaml)). Label the Service ledger to send its traffic through the waypoint, then replace the L4 policy with two policies ([`manifests/07-ledger-l7.yaml`](manifests/07-ledger-l7.yaml)): one for the waypoint (L7: frontend may GET), one for ztunnel (L4: only the waypoint may connect to ledger). Run these from this lab's folder (`labs/m04/4.5-istio-ambient-authz`).
+
+```bash
+kubectl apply -f manifests/06-waypoint.yaml
+kubectl -n bank wait --for=condition=Programmed gateway/waypoint --timeout=180s
+kubectl -n bank label service ledger istio.io/use-waypoint=waypoint
+kubectl -n bank get gateway waypoint
+kubectl -n bank delete authorizationpolicy ledger-allow-frontend
+kubectl apply -f manifests/07-ledger-l7.yaml
+sleep 10   # repeat the two commands below if frontend is still denied: the waypoint needs a few seconds
+for c in bank/frontend bank/intruder legacy/oldapp; do echo "$c $(kubectl -n ${c%/*} exec ${c#*/} -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null 2>&1 && echo allowed || echo denied)"; done
+kubectl -n bank exec frontend -- wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | head -1
+```
+
+Our output (job 169, 11 Dec 2026):
+
+```text
+$ kubectl apply -f manifests/06-waypoint.yaml
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata: {name: waypoint, namespace: bank, labels: {istio.io/waypoint-for: service}}
+    spec:
+      gatewayClassName: istio-waypoint
+      listeners: [{name: mesh, port: 15008, protocol: HBONE}]
+$ kubectl -n bank label service ledger istio.io/use-waypoint=waypoint 
+service/ledger labeled
+$ kubectl -n bank get gateway waypoint 
+NAME       CLASS            ADDRESS       PROGRAMMED   AGE
+waypoint   istio-waypoint   10.96.77.19   True         7s
+Traffic to the Service ledger now goes through the waypoint, an Envoy that sees HTTP. ledger's ztunnel sees the waypoint's identity, not frontend's: the L4 policy moves to the waypoint.
+$ kubectl -n bank delete authorizationpolicy ledger-allow-frontend 
+authorizationpolicy.security.istio.io "ledger-allow-frontend" deleted from bank namespace
+$ kubectl apply -f manifests/07-ledger-l7.yaml
+    apiVersion: security.istio.io/v1
+    kind: AuthorizationPolicy
+    metadata: {name: ledger-get-only, namespace: bank}
+    spec:
+      targetRefs: [{kind: Service, group: "", name: ledger}]
+      action: ALLOW
+      rules:
+      - from:
+        - source: {principals: [cluster.local/ns/bank/sa/frontend]}
+        to:
+        - operation: {methods: [GET]}
+    ---
+    apiVersion: security.istio.io/v1
+    kind: AuthorizationPolicy
+    metadata: {name: ledger-via-waypoint, namespace: bank}
+    spec:
+      selector: {matchLabels: {app: ledger}}
+      action: ALLOW
+      rules:
+      - from:
+        - source: {principals: [cluster.local/ns/bank/sa/waypoint]}
+CLIENT           -> ledger.bank:8080
+bank/frontend    allowed
+bank/intruder    denied
+legacy/oldapp    denied
+$ kubectl -n bank exec frontend -- wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | head -1
+wget: server returned error: HTTP/1.1 403 Forbidden
+ledger-get-only (targetRefs: the Service) runs in the waypoint: GET from frontend passes, POST gets 403. ledger-via-waypoint (selector) runs in ztunnel: only the waypoint may connect, so nobody skips the waypoint.
+```
+
+**What to look for:** the Gateway `waypoint` is `PROGRAMMED True`. With both policies in place, frontend is allowed and intruder and oldapp are still denied; frontend's POST gets `403 Forbidden` from the waypoint. The L7 policy uses `targetRefs` (the Service, enforced in the waypoint); the L4 policy uses `selector` (the pods, enforced in ztunnel) and lets only the waypoint's identity in, so no client can go around the waypoint.
+
+### 7. Check your work
+
+Grade the cluster the way an exam task is graded. The check looks for bank in the mesh, frontend allowed, intruder and oldapp denied, no clear text on the wire, and the waypoint enforcing GET-only.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 169, 11 Dec 2026):
 
 ```text
 PASS  namespace bank is in the ambient mesh
@@ -358,7 +428,9 @@ PASS  frontend (sa frontend) reaches ledger
 PASS  intruder (sa intruder) is denied
 PASS  oldapp (outside the mesh) is denied
 PASS  frontend's request is not visible in clear text on ckne-worker2
-5 passed, 0 failed
+PASS  the bank waypoint is Programmed and Service ledger uses it
+PASS  frontend's GET is allowed, its POST is refused by the waypoint (403)
+7 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.

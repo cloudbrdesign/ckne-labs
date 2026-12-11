@@ -17,7 +17,7 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 400 s and the whole run 524 s.
+20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 400 s and the whole run 524 s. Again on 11 December 2026 on a fresh box (job 169): 0/15, then 15/15 (build 296 s, whole run 403 s).
 
 ## Tasks at a glance
 
