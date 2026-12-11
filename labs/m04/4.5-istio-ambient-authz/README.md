@@ -30,7 +30,7 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - frontend (sa frontend) reaches ledger
 - intruder (sa intruder) is denied
 - oldapp (outside the mesh) is denied
-- frontend's request is not visible in clear text on ckne-worker2
+- frontend's request is not visible in clear text on ckne-worker2 (HBONE only, 0 packets to port 8080)
 - the bank waypoint is Programmed and Service ledger uses it
 - frontend's GET is allowed, its POST is refused by the waypoint (403)
 
@@ -52,7 +52,7 @@ Every manifest and config this lab applies, as a file you can open, copy or past
 
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (274 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (253 s). Step 6 (waypoint L7 rule) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (358 s, job 169), with Istio's charts from its OCI registry.
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (274 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (253 s). Step 6 (waypoint L7 rule) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (358 s, job 169), with Istio's charts from its OCI registry. On 12 December 2026 (job 175, 352 s) the captures were narrowed to ledger's pod IP and step 2 waits for istio-cni to enroll every pod, after a run (job 169) counted 18 packets to port 8080 from other pods on ckne-worker2; check 5 now fails on any packet to port 8080.
 
 ## Walkthrough: copy, paste, compare
 
@@ -123,32 +123,31 @@ kubectl wait --for=condition=Ready pod/tcpdump --timeout=180s
 
 ### 1. Before the mesh: everyone reaches ledger, in clear text
 
-Everyone reaches ledger, and tcpdump on ledger's node reads the request.
+Everyone reaches ledger, and tcpdump on ledger's node reads the request. The capture filter names ledger's pod IP, so only traffic to and from ledger is counted.
 
 ```bash
 kubectl get pods -n bank -o wide
 for c in bank/frontend bank/intruder legacy/oldapp; do echo "$c $(kubectl -n ${c%/*} exec ${c#*/} -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null 2>&1 && echo allowed || echo denied)"; done
-kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 'tcp port 8080 or tcp port 15008' > cap.txt 2>/dev/null &
+LIP=$(kubectl -n bank get pod -l app=ledger -o jsonpath='{.items[0].status.podIP}')   # capture only ledger's traffic: other pods on the node may use port 8080 too
+kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 "host $LIP and (tcp port 8080 or tcp port 15008)" > cap.txt 2>/dev/null &
 sleep 2; for i in 1 2 3; do kubectl -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null; done; wait
 echo "packets to port 8080: $(grep -c ' IP .*\.8080: ' cap.txt)   to port 15008 (HBONE): $(grep -c ' IP .*\.15008: ' cap.txt)   lines containing \"acct-0042-balance\": $(grep -c acct-0042-balance cap.txt)"
 ```
 
-Our output:
+Our output (job 175, 12 Dec 2026):
 
 ```text
 $ kubectl get pods -n bank -o wide
 NAME                     READY   STATUS    RESTARTS   AGE   IP           NODE           NOMINATED NODE   READINESS GATES
-frontend                 1/1     Running   0          13s   10.0.0.60    ckne-worker    <none>           <none>
+frontend                 1/1     Running   0          13s   10.0.0.82    ckne-worker    <none>           <none>
 intruder                 1/1     Running   0          13s   10.0.0.205   ckne-worker    <none>           <none>
-ledger-5b56445b8-tl4cn   1/1     Running   0          13s   10.0.2.144   ckne-worker2   <none>           <none>
+ledger-5b56445b8-zclzl   1/1     Running   0          13s   10.0.1.16    ckne-worker2   <none>           <none>
 CLIENT           -> ledger.bank:8080
 bank/frontend    allowed
 bank/intruder    allowed
 legacy/oldapp    allowed
-$ kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 'tcp port 8080 or tcp port 15008' > cap.txt 2>/dev/null &
-sleep 2; for i in 1 2 3; do kubectl -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null; done; wait
-echo "packets to port 8080: $(grep -c ' IP .*\.8080: ' cap.txt)   to port 15008 (HBONE): $(grep -c ' IP .*\.15008: ' cap.txt)   lines containing \"acct-0042-balance\": $(grep -c acct-0042-balance cap.txt)"
-10:50:51.723384 cilium_vxlan P   IP 10.0.0.60.55140 > 10.0.2.144.8080: Flags [P.], seq 1:106, ack 1, win 64, o
+$ kubectl exec tcpdump -- tcpdump -ni any -A "host 10.0.1.16 and (tcp port 8080 or tcp port 15008)"   # on ckne-worker2, ledger's pod IP, while frontend calls ledger
+23:22:54.978425 cilium_vxlan P   IP 10.0.0.82.46140 > 10.0.1.16.8080: Flags [P.], seq 1:106, ack 1, win 64, op
 packets to port 8080: 36   to port 15008 (HBONE): 0   lines containing "acct-0042-balance": 18
 ```
 
@@ -156,12 +155,13 @@ packets to port 8080: 36   to port 15008 (HBONE): 0   lines containing "acct-004
 
 ### 2. Join the mesh: one namespace label, and ztunnel carries the traffic over mTLS
 
-One namespace label; ztunnel now carries bank's traffic over mTLS (HBONE, port 15008).
+One namespace label; ztunnel now carries bank's traffic over mTLS (HBONE, port 15008). istio-cni enrolls each pod a moment after the label: wait until every pod in bank shows `enabled` before you capture.
 
 ```bash
 kubectl label namespace bank istio.io/dataplane-mode=ambient
-sleep 8
-kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 'tcp port 8080 or tcp port 15008' > cap.txt 2>/dev/null &
+kubectl -n bank get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,REDIRECTION:.metadata.annotations.ambient\.istio\.io/redirection'   # repeat until every pod shows enabled
+LIP=$(kubectl -n bank get pod -l app=ledger -o jsonpath='{.items[0].status.podIP}')   # capture only ledger's traffic: other pods on the node may use port 8080 too
+kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 "host $LIP and (tcp port 8080 or tcp port 15008)" > cap.txt 2>/dev/null &
 sleep 2; for i in 1 2 3; do kubectl -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null; done; wait
 echo "packets to port 8080: $(grep -c ' IP .*\.8080: ' cap.txt)   to port 15008 (HBONE): $(grep -c ' IP .*\.15008: ' cap.txt)   lines containing \"acct-0042-balance\": $(grep -c acct-0042-balance cap.txt)"
 ZT=$(kubectl -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName=ckne-worker2 -o name)
@@ -169,28 +169,32 @@ kubectl -n istio-system logs $ZT --since=2m | grep 'connection complete' | grep 
 for c in bank/frontend bank/intruder legacy/oldapp; do echo "$c $(kubectl -n ${c%/*} exec ${c#*/} -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null 2>&1 && echo allowed || echo denied)"; done
 ```
 
-Our output:
+Our output (job 175, 12 Dec 2026):
 
 ```text
 $ kubectl label namespace bank istio.io/dataplane-mode=ambient
 namespace/bank labeled
-$ kubectl exec tcpdump -- timeout 8 tcpdump -ni any -A -s0 'tcp port 8080 or tcp port 15008' > cap.txt 2>/dev/null &
-sleep 2; for i in 1 2 3; do kubectl -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=acct-0042-balance' >/dev/null; done; wait
-echo "packets to port 8080: $(grep -c ' IP .*\.8080: ' cap.txt)   to port 15008 (HBONE): $(grep -c ' IP .*\.15008: ' cap.txt)   lines containing \"acct-0042-balance\": $(grep -c acct-0042-balance cap.txt)"
-10:51:07.980498 cilium_vxlan P   IP 10.0.0.60.37120 > 10.0.2.144.15008: Flags [S], seq 3488603645, win 64860,
-10:51:07.980531 lxc34c7c4064585 Out IP 10.0.0.60.37120 > 10.0.2.144.15008: Flags [S], seq 3488603645, win 6486
-packets to port 8080: 0   to port 15008 (HBONE): 38   lines containing "acct-0042-balance": 0
-$ kubectl -n istio-system logs $ZT --since=2m | grep 'connection complete' | grep -o 'src.identity="[^"]*"\|dst.identity="[^"]*"' | sort -u
+$ kubectl -n bank get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,REDIRECTION:.metadata.annotations.ambient\.istio\.io/redirection'
+NAME                     NODE           REDIRECTION
+frontend                 ckne-worker    enabled
+intruder                 ckne-worker    enabled
+ledger-5b56445b8-zclzl   ckne-worker2   enabled
+istio-cni marks a pod with ambient.istio.io/redirection=enabled once it has sent the pod's traffic to ztunnel. Until then the pod still talks plain TCP.
+$ kubectl exec tcpdump -- tcpdump -ni any -A "host 10.0.1.16 and (tcp port 8080 or tcp port 15008)"
+23:23:05.850094 cilium_vxlan P   IP 10.0.0.82.46294 > 10.0.1.16.15008: Flags [P.], seq 1045616437:1045616557,
+23:23:05.850112 lxcc14a7e31fff9 Out IP 10.0.0.82.46294 > 10.0.1.16.15008: Flags [P.], seq 0:120, ack 1, win 65
+packets to port 8080: 0   to port 15008 (HBONE): 24   lines containing "acct-0042-balance": 0
+$ kubectl -n istio-system logs pod/ztunnel-8cblr --since=2m | grep 'connection complete' | grep -o 'src.identity="[^"]*"\|dst.identity="[^"]*"' | sort -u
 dst.identity="spiffe://cluster.local/ns/bank/sa/ledger"
 src.identity="spiffe://cluster.local/ns/bank/sa/frontend"
 CLIENT           -> ledger.bank:8080
 bank/frontend    allowed
 bank/intruder    allowed
 legacy/oldapp    allowed
-Every pod in bank now has an identity (its service account) and talks over mTLS. The default is PERMISSIVE: plain text from outside the mesh still ge…
+Every pod in bank now has an identity (its service account) and talks over mTLS. The default is PERMISSIVE: plain text from outside the mesh still gets in.
 ```
 
-**What to look for:** 0 packets on 8080, packets on 15008, no account number; the frontend and ledger identities in ztunnel's log; everyone still allowed (PERMISSIVE).
+**What to look for:** every pod `enabled`; then 0 packets on 8080, packets on 15008, no account number; the frontend and ledger identities in ztunnel's log; everyone still allowed (PERMISSIVE). Without `host $LIP` in the filter you may also count other pods' traffic on port 8080 (in one of our runs, 18 packets in the 8-second capture, from requests sent every 10 seconds to two other pods on ckne-worker2): that is not ledger's traffic and has nothing to do with the mesh.
 
 ### 3. PeerAuthentication STRICT: only mTLS is accepted in bank
 
@@ -420,14 +424,14 @@ Grade the cluster the way an exam task is graded. The check looks for bank in th
 bash lab.sh check
 ```
 
-Our output (job 169, 11 Dec 2026):
+Our output (job 175, 12 Dec 2026):
 
 ```text
 PASS  namespace bank is in the ambient mesh
 PASS  frontend (sa frontend) reaches ledger
 PASS  intruder (sa intruder) is denied
 PASS  oldapp (outside the mesh) is denied
-PASS  frontend's request is not visible in clear text on ckne-worker2
+PASS  frontend's request is not visible in clear text on ckne-worker2 (HBONE only, 0 packets to port 8080)
 PASS  the bank waypoint is Programmed and Service ledger uses it
 PASS  frontend's GET is allowed, its POST is refused by the waypoint (403)
 7 passed, 0 failed
