@@ -30,6 +30,18 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - HTTPS to $HOST works with the lab CA
 - HTTPS to $HOST is refused without the lab CA
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-lab-pool.yaml`](manifests/01-lab-pool.yaml) | `${PRE}` |
+| 1. A private CA in cert-manager: a self-signed root, then an Issuer that signs with it | [`manifests/02-ca.yaml`](manifests/02-ca.yaml) |  |
+| 2. A Gateway with an HTTPS listener and one annotation; cert-manager does the rest | [`manifests/03-gateway.yaml`](manifests/03-gateway.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (173 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (200 s).

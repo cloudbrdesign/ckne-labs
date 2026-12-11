@@ -20,6 +20,20 @@ note(){ printf '%s%s%s\n' "$D" "$*" "$N"; }
 run(){ printf '%s$ %s%s\n' "$Y" "$(printf '%s ' "$@" | sed 's/^k /kubectl /')" "$N"; "$@"; }
 runp(){ printf '%s$ %s%s\n' "$Y" "$1" "$N"; case "$1" in *"kubectl --context"*) eval "$1" ;; *) eval "${1//kubectl /k }" ;; esac; }   # a pipeline, shown as typed: runp "kubectl get pods | grep web"
 node_sh(){ docker exec "$1" sh -c "$2"; }            # "ssh" into a kind node: node_sh ckne-worker 'ip route'
+# Code as files: every manifest a lab applies is in its folder's manifests/NN-<name>.yaml (NN = order of use),
+# every other file a step uses (Helm values, Corefile blocks, configs) is in files/. lib/check_files.sh keeps it that way.
+# A file may hold ${UPPER_CASE} placeholders for values only known at run time (an IP, a pod CIDR); render fills them
+# from the lab's shell variables of the same name, and stops if one isn't set.
+LAB_DIR="$(cd "$(dirname "$0")" && pwd)"
+render(){ local s v; s=$(<"$LAB_DIR/$1") || return 1
+  while [[ $s =~ \$\{([A-Z][A-Z0-9_]*)\} ]]; do v=${BASH_REMATCH[1]}
+    [ -n "${!v+x}" ] || { echo "render: \${$v} in $1 is not set" >&2; return 1; }
+    s=${s//"\${$v}"/"${!v}"}; done
+  printf '%s\n' "$s"; }
+kapply(){ local f=$1; shift; render "$f" | k "$@" apply -f -; }   # kapply manifests/01-web.yaml [-n shop]: apply without showing it
+applyy(){ # applyy manifests/02-default-deny.yaml: show "kubectl apply -f default-deny.yaml" and the YAML, then apply it
+  local y f; y=$(render "$1") || return 1; f=${1##*/}; f=${f#[0-9][0-9]-}
+  printf '%s$ kubectl apply -f %s%s\n' "$Y" "$f" "$N"; printf '%s\n' "$y" | sed 's/^/    /'; printf '%s\n' "$y" | k apply -f - >/dev/null; }
 PASS=0; FAIL=0
 expect(){ local what=$1; shift; if "$@" >/dev/null 2>&1; then printf '%sPASS%s  %s\n' "$G" "$N" "$what"; PASS=$((PASS+1)); else printf '%sFAIL%s  %s\n' "$R" "$N" "$what"; FAIL=$((FAIL+1)); fi; }
 nsteps(){ declare -F | awk '{print $3}' | grep -c '^step_[0-9]*$'; }

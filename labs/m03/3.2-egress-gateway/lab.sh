@@ -30,18 +30,8 @@ step_2(){ title "Choose a gateway node: label it"
   run k label node ckne-worker egress-gateway=true
 }
 step_3(){ title "A CiliumEgressGatewayPolicy: billing's traffic to the server leaves through the gateway"
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumEgressGatewayPolicy
-metadata: {name: billing-egress}
-spec:
-  selectors:
-  - podSelector: {matchLabels: {app: billing, io.kubernetes.pod.namespace: default}}
-  destinationCIDRs: ["$(cip $EXT)/32"]
-  egressGateway:
-    nodeSelector: {matchLabels: {egress-gateway: "true"}}
-    interface: eth0
-Y
+  local EXT_IP; EXT_IP=$(cip $EXT)
+  kapply manifests/01-egress-policy.yaml >/dev/null
   printf '%s$ kubectl apply -f egress-policy.yaml   %s# pods app=billing -> %s/32 via the node labelled egress-gateway=true\n' "$Y" "$N" "$(cip $EXT)"
   local i; for i in $(seq 1 30); do [ "$(seen billing-2)" = "$(cip ckne-worker)" ] && break; sleep 2; done
   run k get ciliumegressgatewaypolicies

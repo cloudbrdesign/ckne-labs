@@ -1,0 +1,6 @@
+hubble:
+  export:
+    static:
+      enabled: true
+      filePath: /var/run/cilium/hubble/events.log
+      denyList: ['{"source_pod":["kube-system/"]}', '{"destination_pod":["kube-system/"]}']

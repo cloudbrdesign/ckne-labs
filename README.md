@@ -19,6 +19,10 @@ bash lab.sh down      # delete the cluster
 
 The fourth is by hand: each lab's README has a **Walkthrough: copy, paste, compare** section. Every step has a short explanation, the commands as plain `kubectl` and `docker` lines to copy and paste, our real output to compare with yours, and what to look for. It starts with creating the cluster and ends with `bash lab.sh check`.
 
+## Code as files
+
+Every manifest a lab applies is a file in that lab's folder: `manifests/NN-<name>.yaml`, numbered in the order the lab uses them. Other files a step uses (Helm values, Corefile blocks, router configs) are in `files/`. Each lab README has a **Files** table: which step uses which file. `lab.sh` applies these same files, so what you read is what runs. A `${NAME}` in a file is a value only known at run time (an IP address, a pod CIDR); `lab.sh` fills it in and prints the result. `bash lib/check_files.sh` checks that every lab keeps to this; `run-all.sh` runs it first.
+
 ## Labs
 
 | Module | Lab |

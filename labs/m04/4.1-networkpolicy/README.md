@@ -30,6 +30,19 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - monitor (other, role=monitor) reaches db
 - outsider (other, no label) is blocked
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 2. A policy that selects db and allows only api | [`manifests/01-db-allow-api.yaml`](manifests/01-db-allow-api.yaml) |  |
+| 3. Allow the monitor from another namespace: one entry, two selectors (AND) | [`manifests/02-db-allow-monitor.yaml`](manifests/02-db-allow-monitor.yaml) |  |
+| 4. The two-dash mistake: two entries (OR) let the whole namespace in | [`manifests/03-db-allow-monitor.yaml`](manifests/03-db-allow-monitor.yaml) |  |
+| 5. Fix it back to AND, and read the policy the way the API sees it | [`manifests/04-db-allow-monitor.yaml`](manifests/04-db-allow-monitor.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (204 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (174 s).

@@ -20,21 +20,9 @@ step_2(){ title "What every node already has: CNI plugin binaries, and a pod CID
 }
 step_3(){ title "Write a CNI config on each node: ptp plugin + host-local IPAM for that node's pod CIDR"
   for n in $(NODES); do
-    cidr=$(podcidr "$n")
-    conf=$(cat <<C
-{
-  "cniVersion": "1.0.0",
-  "name": "ckne-ptp",
-  "plugins": [
-    { "type": "ptp", "ipMasq": false, "mtu": 1500,
-      "ipam": { "type": "host-local", "ranges": [[{ "subnet": "$cidr" }]], "routes": [{ "dst": "0.0.0.0/0" }] } },
-    { "type": "portmap", "capabilities": { "portMappings": true } }
-  ]
-}
-C
-)
-    printf '%s\n' "$conf" | docker exec -i "$n" sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
-    echo "wrote /etc/cni/net.d/10-ckne-ptp.conflist on $n (subnet $cidr)"
+    local CIDR; CIDR=$(podcidr "$n")   # files/10-ckne-ptp.conflist: ${CIDR} is this node's pod CIDR
+    render files/10-ckne-ptp.conflist | docker exec -i "$n" sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
+    echo "wrote /etc/cni/net.d/10-ckne-ptp.conflist on $n (subnet $CIDR)"
   done
   run node_sh ckne-worker 'cat /etc/cni/net.d/10-ckne-ptp.conflist'
 }

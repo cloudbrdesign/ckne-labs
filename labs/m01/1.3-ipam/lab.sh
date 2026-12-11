@@ -25,10 +25,7 @@ step_5(){ title "Services use a different range: the Service CIDR"
   run docker exec ckne-control-plane sh -c "grep service-cluster-ip-range /etc/kubernetes/manifests/kube-apiserver.yaml"
   run k get servicecidrs
 }
-inrange(){ python3 - "$1" "$2" <<'P'
-import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)
-P
-}
+inrange(){ python3 -c 'import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)' "$1" "$2"; }
 check_1(){ local bad=0 n ip cidr
   while read -r n ip; do cidr=$(k get node "$n" -o jsonpath='{.spec.podCIDR}'); inrange "$ip" "$cidr" || bad=1; done < <(k get pods -l app=ipam-demo -o jsonpath='{range .items[*]}{.spec.nodeName} {.status.podIP}{"\n"}{end}')
   expect "every ipam-demo pod's IP is inside its node's podCIDR" test "$bad" = 0; }

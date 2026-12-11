@@ -29,6 +29,19 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - web and batch reach api, intruder is blocked
 - the flow log shows intruder DROPPED with POLICY_DENIED
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Cluster (Helm values used when the lab creates its cluster) | [`files/cilium-values.yaml`](files/cilium-values.yaml) |  |
+| Setup | [`manifests/01-api.yaml`](manifests/01-api.yaml) |  |
+| 2. Policy audit mode: apply a policy, but only log what it would drop | [`manifests/02-api-allow-web.yaml`](manifests/02-api-allow-web.yaml) |  |
+| 3. Read the audit: batch is a real client the policy forgot | [`manifests/03-api-allow-web.yaml`](manifests/03-api-allow-web.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (205 s for `bash lab.sh run`).

@@ -1,0 +1,5 @@
+corp.internal:53 {
+    errors
+    cache 30
+    forward . ${DNS_IP}
+}

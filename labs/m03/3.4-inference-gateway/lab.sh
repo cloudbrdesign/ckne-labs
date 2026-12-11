@@ -3,7 +3,6 @@
 # an InferencePool with llm-d's endpoint picker, and an Istio Gateway whose HTTPRoute sends completions to the pool.
 LAB_ID=3.4; LAB_TITLE="Lab 3.4: Optimising LLM traffic: Gateway API Inference Extension"; CLUSTER_PROFILE=cilium
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-SIM=$LLMD_SIM_IMAGE
 NS=llm
 lab_setup(){
   note "installing the Inference Extension CRDs $GIE_VERSION and Istio $ISTIO_VERSION (istiod with the extension switched on) ..."
@@ -12,36 +11,10 @@ lab_setup(){
   helm --kube-context "$CTX" upgrade --install istio-base istio/base -n istio-system --create-namespace --version "$ISTIO_VERSION" --wait >/dev/null
   helm --kube-context "$CTX" upgrade --install istiod istio/istiod -n istio-system --version "$ISTIO_VERSION" \
     --set pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true --set pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true --wait >/dev/null || echo "istiod install failed"
-  local p; p=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: lab-pool}
-spec: {blocks: [{start: "$p.255.200", stop: "$p.255.220"}]}
-Y
+  local PRE; PRE=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
+  kapply manifests/01-lab-pool.yaml >/dev/null
   k create ns $NS >/dev/null
-  k -n $NS apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: model-server}
-spec:
-  replicas: 3
-  selector: {matchLabels: {app: model-server}}
-  template:
-    metadata: {labels: {app: model-server}}
-    spec:
-      containers:
-      - name: vllm-sim
-        image: $SIM
-        args: [--model, meta-llama/Llama-3.1-8B-Instruct, --port, "8000", --max-loras, "2", --lora-modules, '{"name":"reviews-1"}']
-        ports: [{name: http, containerPort: 8000}]
-        resources: {requests: {cpu: 20m}}
----
-apiVersion: v1
-kind: Service
-metadata: {name: model-server}
-spec: {selector: {app: model-server}, ports: [{port: 8000, targetPort: 8000}]}
-Y
+  kapply manifests/02-model-server.yaml -n $NS >/dev/null
   k run client -n $NS --image=curlimages/curl:8.11.1 -- sleep 36000 >/dev/null
   k -n $NS rollout status deploy/model-server --timeout=240s >/dev/null; k -n $NS wait --for=condition=Ready pod/client --timeout=120s >/dev/null
 }
@@ -70,23 +43,8 @@ step_3(){ title "An InferencePool and its endpoint picker (the llm-d router char
   runp "kubectl -n $NS get inferencepool $(pool) -o jsonpath='{.spec}' ; echo"
 }
 step_4(){ title "An Istio Gateway and an HTTPRoute whose backend is the InferencePool"
-  k -n $NS apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: inference-gw}
-spec:
-  gatewayClassName: istio
-  listeners: [{name: http, protocol: HTTP, port: 80}]
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: completions}
-spec:
-  parentRefs: [{name: inference-gw}]
-  rules:
-  - matches: [{path: {type: PathPrefix, value: /v1/completions}}]
-    backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: $(pool)}]
-Y
+  local POOL; POOL=$(pool)
+  kapply manifests/03-gateway-and-route.yaml -n $NS >/dev/null
   printf '%s$ kubectl -n %s apply -f gateway-and-route.yaml%s\n' "$Y" "$NS" "$N"
   run k -n $NS wait --for=condition=Programmed gateway/inference-gw --timeout=240s
   run k -n $NS get gateway inference-gw

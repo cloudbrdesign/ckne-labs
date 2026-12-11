@@ -1,0 +1,5 @@
+corp.example:53 {
+    errors
+    cache 30
+    forward . ${CORP_DNS_IP}
+}

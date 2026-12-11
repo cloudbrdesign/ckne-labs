@@ -29,6 +29,18 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - the bookinfo waypoint is Programmed
 - a span mentions ratings
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Cluster (Helm values used when the lab creates its cluster) | [`files/istiod-values.yaml`](files/istiod-values.yaml) |  |
+| 2. Add a waypoint and turn on tracing for the whole mesh | [`manifests/01-waypoint-and-tracing.yaml`](manifests/01-waypoint-and-tracing.yaml) |  |
+| 4. Make ratings slow: a 2-second delay injected at the waypoint | [`manifests/02-ratings-delay.yaml`](manifests/02-ratings-delay.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (328 s for `bash lab.sh run`).

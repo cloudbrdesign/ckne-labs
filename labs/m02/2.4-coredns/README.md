@@ -29,6 +29,17 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - pod client resolves app.corp.example to 10.10.10.42 through cluster DNS
 - cluster names still resolve
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-corp-dns.yaml`](manifests/01-corp-dns.yaml) | `${COREDNS_IMAGE}` |
+| 3. Add a stub domain: send corp.example to the corp DNS server | [`files/corp-example.Corefile`](files/corp-example.Corefile) | `${CORP_DNS_IP}` |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (140 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (110 s).

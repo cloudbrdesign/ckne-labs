@@ -6,7 +6,6 @@ AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 EXT=ckne-ext; EXT2=ckne-ext2   # two servers outside the cluster (think: a payment API and something else on the internet)
 lab_down(){ docker rm -f "$EXT" "$EXT2" >/dev/null 2>&1; }
 cip(){ docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"; }
-applyy(){ local y; y=$(cat); printf '%s$ kubectl apply -f %s%s\n' "$Y" "$1" "$N"; printf '%s\n' "$y" | sed 's/^/    /'; printf '%s\n' "$y" | k apply -f - >/dev/null; }
 lab_setup(){
   docker pull -q $AGNHOST >/dev/null
   docker run -d --name "$EXT" --network kind $AGNHOST netexec --http-port=8080 >/dev/null
@@ -29,62 +28,22 @@ step_1(){ title "Before: the app can reach everything"
   table
 }
 step_2(){ title "Default deny: one policy selects every pod in the namespace, both directions"
-  applyy default-deny.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: default-deny, namespace: locked}
-spec:
-  podSelector: {}
-  policyTypes: [Ingress, Egress]
-Y
+  applyy manifests/01-default-deny.yaml
   sleep 3; table
   note "Egress deny blocks DNS too, so name lookups fail first. That's the most common surprise with default deny."
 }
 step_3(){ title "Allow DNS: egress to CoreDNS on port 53, UDP and TCP"
-  applyy allow-dns.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-dns, namespace: locked}
-spec:
-  podSelector: {}
-  policyTypes: [Egress]
-  egress:
-  - to:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-      podSelector: {matchLabels: {k8s-app: kube-dns}}
-    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-Y
+  applyy manifests/02-allow-dns.yaml
   sleep 3; table
   note "Names resolve again, but the connections are still denied."
 }
 step_4(){ title "Allow the app to call web in namespace shop, on port 8080 only"
-  applyy allow-web.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-web, namespace: locked}
-spec:
-  podSelector: {matchLabels: {app: app}}
-  policyTypes: [Egress]
-  egress:
-  - to:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
-      podSelector: {matchLabels: {app: web}}
-    ports: [{protocol: TCP, port: 8080}]
-Y
+  applyy manifests/03-allow-web.yaml
   sleep 3; table
 }
 step_5(){ title "Allow one outside address with ipBlock; everything else outside stays blocked"
-  applyy allow-ext.yaml <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-ext, namespace: locked}
-spec:
-  podSelector: {matchLabels: {app: app}}
-  policyTypes: [Egress]
-  egress:
-  - to: [{ipBlock: {cidr: $(cip $EXT)/32}}]
-    ports: [{protocol: TCP, port: 8080}]
-Y
+  local EXT_IP; EXT_IP=$(cip $EXT)
+  applyy manifests/04-allow-ext.yaml
   sleep 3; table
   run k -n locked get networkpolicy
 }

@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-server}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: model-server}}
+  template:
+    metadata: {labels: {app: model-server}}
+    spec:
+      containers:
+      - name: vllm-sim
+        image: ${LLMD_SIM_IMAGE}
+        args: [--model, meta-llama/Llama-3.1-8B-Instruct, --port, "8000", --max-loras, "2", --lora-modules, '{"name":"reviews-1"}']
+        ports: [{name: http, containerPort: 8000}]
+        resources: {requests: {cpu: 20m}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-server}
+spec: {selector: {app: model-server}, ports: [{port: 8000, targetPort: 8000}]}

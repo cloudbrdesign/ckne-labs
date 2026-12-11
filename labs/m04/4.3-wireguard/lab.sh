@@ -6,18 +6,7 @@ AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 NETSHOOT=nicolaka/netshoot:v0.13
 SECRET=card-4111-1111      # a "secret" the client sends in its request
 lab_setup(){
-  k apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: server}
-spec:
-  selector: {matchLabels: {app: server}}
-  template:
-    metadata: {labels: {app: server}}
-    spec:
-      nodeName: ckne-worker2
-      containers: [{name: server, image: $AGNHOST, args: [netexec, --http-port=8080]}]
-Y
+  kapply manifests/01-server.yaml >/dev/null
   k expose deployment server --port=8080 >/dev/null
   k run client --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 36000 >/dev/null
   k run tcpdump --image=$NETSHOOT --overrides='{"spec":{"nodeName":"ckne-worker2","hostNetwork":true}}' -- sleep 36000 >/dev/null

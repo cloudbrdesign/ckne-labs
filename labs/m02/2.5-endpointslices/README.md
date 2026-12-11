@@ -28,6 +28,16 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - at least one endpoint is ready and at least one is not
 - every answer through the Service comes from a ready pod
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-web.yaml`](manifests/01-web.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (73 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (66 s).

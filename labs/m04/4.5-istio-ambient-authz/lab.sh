@@ -7,26 +7,13 @@ AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 NETSHOOT=nicolaka/netshoot:v0.13
 SECRET=acct-0042-balance
 CLIENTS="bank/frontend bank/intruder legacy/oldapp"
-applyy(){ local y; y=$(cat); printf '%s$ kubectl apply -f %s%s\n' "$Y" "$1" "$N"; printf '%s\n' "$y" | sed 's/^/    /'; printf '%s\n' "$y" | k apply -f - >/dev/null; }
 client(){ # ns name serviceaccount
   k -n "$1" create serviceaccount "$3" >/dev/null 2>&1
   k -n "$1" run "$2" --image=busybox:1.36.1 --overrides="{\"spec\":{\"serviceAccountName\":\"$3\",\"nodeName\":\"ckne-worker\"}}" -- sleep 36000 >/dev/null; }
 lab_setup(){
   k create ns bank >/dev/null; k create ns legacy >/dev/null
   k -n bank create serviceaccount ledger >/dev/null
-  k apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: ledger, namespace: bank}
-spec:
-  selector: {matchLabels: {app: ledger}}
-  template:
-    metadata: {labels: {app: ledger}}
-    spec:
-      serviceAccountName: ledger
-      nodeName: ckne-worker2
-      containers: [{name: ledger, image: $AGNHOST, args: [netexec, --http-port=8080]}]
-Y
+  kapply manifests/01-ledger.yaml >/dev/null
   k -n bank expose deployment ledger --port=8080 >/dev/null
   client bank frontend frontend; client bank intruder intruder; client legacy oldapp default
   k run tcpdump --image=$NETSHOOT --overrides='{"spec":{"nodeName":"ckne-worker2","hostNetwork":true}}' -- sleep 36000 >/dev/null
@@ -60,58 +47,20 @@ step_2(){ title "Join the mesh: one namespace label, and ztunnel carries the tra
   note "Every pod in bank now has an identity (its service account) and talks over mTLS. The default is PERMISSIVE: plain text from outside the mesh still gets in."
 }
 step_3(){ title "PeerAuthentication STRICT: only mTLS is accepted in bank"
-  applyy strict.yaml <<'Y'
-apiVersion: security.istio.io/v1
-kind: PeerAuthentication
-metadata: {name: default, namespace: bank}
-spec:
-  mtls: {mode: STRICT}
-Y
+  applyy manifests/02-strict.yaml
   sleep 5; matrix
   note "oldapp is outside the mesh: it can't present an identity, so ledger's ztunnel refuses it."
 }
 step_4(){ title "AuthorizationPolicy: only the frontend identity may call ledger"
-  applyy ledger-allow-frontend.yaml <<'Y'
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: {name: ledger-allow-frontend, namespace: bank}
-spec:
-  selector: {matchLabels: {app: ledger}}
-  action: ALLOW
-  rules:
-  - from:
-    - source: {principals: [cluster.local/ns/bank/sa/frontend]}
-Y
+  applyy manifests/03-ledger-allow-frontend.yaml
   sleep 5; matrix
   note "Same namespace, same network, but intruder runs as a different service account, so it's denied."
 }
 step_5(){ title "How it fails: an HTTP rule that ztunnel can't evaluate denies everyone"
-  applyy ledger-allow-frontend.yaml <<'Y'
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: {name: ledger-allow-frontend, namespace: bank}
-spec:
-  selector: {matchLabels: {app: ledger}}
-  action: ALLOW
-  rules:
-  - from:
-    - source: {principals: [cluster.local/ns/bank/sa/frontend]}
-    to:
-    - operation: {methods: [GET]}
-Y
+  applyy manifests/04-ledger-allow-frontend.yaml
   sleep 5; matrix
   note "methods is an L7 attribute. ztunnel works at L4, skips the rule, and an ALLOW policy with no matching rule denies. L7 rules need a waypoint."
-  applyy ledger-allow-frontend.yaml <<'Y'
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: {name: ledger-allow-frontend, namespace: bank}
-spec:
-  selector: {matchLabels: {app: ledger}}
-  action: ALLOW
-  rules:
-  - from:
-    - source: {principals: [cluster.local/ns/bank/sa/frontend]}
-Y
+  applyy manifests/05-ledger-allow-frontend.yaml
   sleep 5; matrix
 }
 check_1(){ expect "namespace bank is in the ambient mesh" sh -c "kubectl --context $CTX get ns bank -o jsonpath='{.metadata.labels.istio\.io/dataplane-mode}' | grep -q ambient"; }

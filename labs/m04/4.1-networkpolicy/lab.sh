@@ -4,7 +4,6 @@ LAB_ID=4.1; LAB_TITLE="Lab 4.1: NetworkPolicy: how selectors and rules combine";
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 CLIENTS="shop/web shop/api other/outsider other/monitor"
-applyy(){ local y; y=$(cat); printf '%s$ kubectl apply -f %s%s\n' "$Y" "$1" "$N"; printf '%s\n' "$y" | sed 's/^/    /'; printf '%s\n' "$y" | k apply -f - >/dev/null; }
 lab_setup(){
   k create ns shop >/dev/null; k create ns other >/dev/null
   k -n shop create deployment db --image=$AGNHOST -- /agnhost netexec --http-port=8080 >/dev/null
@@ -28,66 +27,22 @@ step_1(){ title "No policy yet: every pod, in any namespace, reaches db"
   note "Kubernetes allows all traffic until a policy selects a pod."
 }
 step_2(){ title "A policy that selects db and allows only api"
-  applyy db-allow-api.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: db-allow-api, namespace: shop}
-spec:
-  podSelector: {matchLabels: {app: db}}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - podSelector: {matchLabels: {app: api}}
-    ports: [{protocol: TCP, port: 8080}]
-Y
+  applyy manifests/01-db-allow-api.yaml
   sleep 3; matrix
   note "Once a policy selects db, only what some policy allows gets in. A podSelector alone in 'from' means: in the policy's own namespace."
 }
 step_3(){ title "Allow the monitor from another namespace: one entry, two selectors (AND)"
-  applyy db-allow-monitor.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: db-allow-monitor, namespace: shop}
-spec:
-  podSelector: {matchLabels: {app: db}}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: other}}
-      podSelector: {matchLabels: {role: monitor}}
-Y
+  applyy manifests/02-db-allow-monitor.yaml
   sleep 3; matrix
   note "One list item holding both selectors: pods labelled role=monitor AND in namespace other. Policies add up: api is still allowed."
 }
 step_4(){ title "The two-dash mistake: two entries (OR) let the whole namespace in"
-  applyy db-allow-monitor.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: db-allow-monitor, namespace: shop}
-spec:
-  podSelector: {matchLabels: {app: db}}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: other}}
-    - podSelector: {matchLabels: {role: monitor}}
-Y
+  applyy manifests/03-db-allow-monitor.yaml
   sleep 3; matrix
   note "Two list items: any pod in namespace other, OR pods labelled role=monitor in shop. outsider is now allowed."
 }
 step_5(){ title "Fix it back to AND, and read the policy the way the API sees it"
-  applyy db-allow-monitor.yaml <<'Y'
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: db-allow-monitor, namespace: shop}
-spec:
-  podSelector: {matchLabels: {app: db}}
-  policyTypes: [Ingress]
-  ingress:
-  - from:
-    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: other}}
-      podSelector: {matchLabels: {role: monitor}}
-Y
+  applyy manifests/04-db-allow-monitor.yaml
   run k -n shop describe networkpolicy db-allow-monitor
   sleep 3; matrix
 }

@@ -25,25 +25,14 @@ lab_setup(){
   docker pull -q $AG >/dev/null; docker pull -q $NS_IMG >/dev/null; docker pull -q $CDNS >/dev/null
   docker rm -f "$EXT" "$DNS" >/dev/null 2>&1
   docker run -d --name "$EXT" --network kind $NS_IMG sleep 36000 >/dev/null          # a machine outside the cluster
-  local cf; cf=$(mktemp -d); printf 'corp.internal:53 {\n    hosts {\n        10.20.30.40 app.corp.internal\n    }\n}\n' > "$cf/Corefile"; chmod -R a+rX "$cf"
+  local cf; cf=$(mktemp -d); render files/company-dns/Corefile > "$cf/Corefile"; chmod -R a+rX "$cf"
   docker run -d --name "$DNS" --network kind -v "$cf:/etc/coredns:ro" $CDNS -conf /etc/coredns/Corefile >/dev/null   # the company DNS server
-  local p; p=$(pre)
+  local PRE; PRE=$(pre)
   for n in net data shop out pay vault; do k create namespace $n >/dev/null; done
   # net: a caller that keeps calling mystery on an unusual port (task 2)
   k -n net run mystery --image=$AG --labels=app=mystery --overrides='{"spec":{"nodeName":"ckne-worker2"}}' -- netexec --http-port=$PORT >/dev/null
   # data: a StatefulSet whose Service is missing (task 3)
-  k -n data apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: StatefulSet
-metadata: {name: db}
-spec:
-  serviceName: db
-  replicas: 2
-  selector: {matchLabels: {app: db}}
-  template:
-    metadata: {labels: {app: db}}
-    spec: {containers: [{name: db, image: $AG, args: [netexec, --http-port=5432]}]}
-Y
+  kapply manifests/01-db-statefulset.yaml -n data >/dev/null
   # shop: web, web-v2, api, edge (LoadBalancer), a Gateway, a client
   deploy shop web; deploy shop web-v2; deploy shop api ckne-worker2; deploy shop edge
   k -n shop expose deployment web --port=80 --target-port=8080 >/dev/null
@@ -51,19 +40,7 @@ Y
   k -n shop expose deployment api --port=8080 >/dev/null
   k -n shop expose deployment edge --port=80 --target-port=8080 --type=LoadBalancer >/dev/null
   podx shop client client ckne-worker2 "" $NS_IMG   # same node as api (task 6)
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: mock-pool}
-spec: {blocks: [{start: "$p.255.200", stop: "$p.255.220"}]}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: shop-gw, namespace: shop}
-spec:
-  gatewayClassName: cilium
-  listeners: [{name: http, port: 80, protocol: HTTP}]
-Y
+  kapply manifests/02-exam-base.yaml >/dev/null
   # out: a fetcher that may only talk to the partner (task 11)
   podx out fetcher fetcher
   # pay: in the mesh already, PERMISSIVE; a caller outside the mesh (task 13)
@@ -107,7 +84,8 @@ step_4(){ title "Task 4 · ExternalName Service shop/partner for partner.example
 }
 step_5(){ title "Task 5 · Forward corp.internal to the company DNS server"
   runp "docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $DNS"
-  k -n kube-system get cm coredns -o json | jq --arg ip "$(cip $DNS)" '.data.Corefile += "corp.internal:53 {\n    errors\n    cache 30\n    forward . \($ip)\n}\n"' | k replace -f - >/dev/null
+  local DNS_IP; DNS_IP=$(cip $DNS)
+  k -n kube-system get cm coredns -o json | jq --arg b "$(render files/corp-internal.Corefile)" '.data.Corefile += $b + "\n"' | k replace -f - >/dev/null
   printf '%s$ kubectl -n kube-system edit cm coredns   %s# add a server block for corp.internal\n' "$Y" "$N"
   runp "kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | tail -5"
   run k -n kube-system rollout restart deploy/coredns; k -n kube-system rollout status deploy/coredns --timeout=120s >/dev/null
@@ -119,18 +97,7 @@ step_6(){ title "Task 6 · Service shop/api: node-local traffic only for in-clus
   runp "kubectl -n shop get svc api -o jsonpath='{.spec.internalTrafficPolicy}'; echo"
 }
 step_7(){ title "Task 7 · Header routing: x-version: v2 goes to web-v2"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: versions, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [versions.ckne.test]
-  rules:
-  - matches: [{headers: [{name: x-version, value: v2}]}]
-    backendRefs: [{name: web-v2, port: 80}]
-  - backendRefs: [{name: web, port: 80}]
-Y
+  kapply manifests/03-httproute-versions.yaml >/dev/null
   printf '%s$ kubectl apply -f httproute-versions.yaml   %s# match header x-version: v2 -> web-v2; everything else -> web\n' "$Y" "$N"
   sleep 4
   runp "kubectl -n shop exec client -- curl -s -m 3 -H 'Host: versions.ckne.test' -H 'x-version: v2' http://$(gwip)/hostname; echo"
@@ -139,65 +106,27 @@ Y
 step_8(){ title "Task 8 · Make shop/edge reachable from outside the cluster with L2 announcements"
   run k -n shop get svc edge
   runp "docker exec $EXT curl -s -m 3 http://$(k -n shop get svc edge -o jsonpath='{.status.loadBalancer.ingress[0].ip}')/hostname || echo unreachable"
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2alpha1
-kind: CiliumL2AnnouncementPolicy
-metadata: {name: edge-l2}
-spec:
-  serviceSelector: {matchLabels: {app: edge}}
-  nodeSelector: {matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}]}
-  interfaces: [^eth0$]
-  loadBalancerIPs: true
-Y
+  kapply manifests/04-edge-l2.yaml >/dev/null
   printf '%s$ kubectl apply -f edge-l2.yaml   %s# serviceSelector app=edge; worker nodes; interface eth0; loadBalancerIPs: true\n' "$Y" "$N"
   local i; for i in $(seq 1 20); do c8 && break; sleep 3; done
   runp "docker exec $EXT curl -s -m 3 http://$(k -n shop get svc edge -o jsonpath='{.status.loadBalancer.ingress[0].ip}')/hostname; echo"
 }
 step_9(){ title "Task 9 · Add the request header X-Env: prod on the way to web"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: env, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [env.ckne.test]
-  rules:
-  - filters: [{type: RequestHeaderModifier, requestHeaderModifier: {set: [{name: X-Env, value: prod}]}}]
-    backendRefs: [{name: web, port: 80}]
-Y
+  kapply manifests/05-httproute-env.yaml >/dev/null
   printf '%s$ kubectl apply -f httproute-env.yaml   %s# RequestHeaderModifier: set X-Env: prod\n' "$Y" "$N"
   sleep 4
   runp "kubectl -n shop exec client -- curl -s -m 3 -H 'Host: env.ckne.test' 'http://$(gwip)/header?key=X-Env'; echo"
 }
 step_10(){ title "Task 10 · Only GET /public from client to api; everything else refused"
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: api-l7, namespace: shop}
-spec:
-  endpointSelector: {matchLabels: {app: api}}
-  ingress:
-  - fromEndpoints: [{matchLabels: {app: client}}]
-    toPorts: [{ports: [{port: "8080", protocol: TCP}], rules: {http: [{method: GET, path: "/public"}]}}]
-Y
+  kapply manifests/06-api-l7.yaml >/dev/null
   printf '%s$ kubectl apply -f api-l7.yaml   %s# from app=client; port 8080; http: GET /public\n' "$Y" "$N"
   sleep 5
   runp "kubectl -n shop exec client -- curl -s -o /dev/null -w '%{http_code}\\n' -m 3 http://api:8080/public"
   runp "kubectl -n shop exec client -- curl -s -o /dev/null -w '%{http_code}\\n' -m 3 http://api:8080/hostname"
 }
 step_11(){ title "Task 11 · out/fetcher may reach only DNS and the partner machine"
-  k apply -f - >/dev/null <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: fetcher-egress, namespace: out}
-spec:
-  podSelector: {matchLabels: {app: fetcher}}
-  policyTypes: [Egress]
-  egress:
-  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
-    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  - to: [{ipBlock: {cidr: $(cip $EXT)/32}}]
-Y
+  local EXT_IP; EXT_IP=$(cip $EXT)
+  kapply manifests/07-fetcher-egress.yaml >/dev/null
   printf '%s$ kubectl apply -f fetcher-egress.yaml   %s# egress: kube-dns on 53; ipBlock %s/32\n' "$Y" "$N" "$(cip $EXT)"
   sleep 3
   runp "kubectl -n out exec fetcher -- ping -c1 -W2 $(cip $EXT) | tail -2 | head -1"
@@ -212,24 +141,13 @@ step_12(){ title "Task 12 · Encrypt pod traffic between nodes with WireGuard"
   local i; for i in $(seq 1 30); do retry c7_ >/dev/null 2>&1 && break; sleep 4; done
 }
 step_13(){ title "Task 13 · pay accepts only mTLS"
-  k apply -f - >/dev/null <<Y
-apiVersion: security.istio.io/v1
-kind: PeerAuthentication
-metadata: {name: default, namespace: pay}
-spec: {mtls: {mode: STRICT}}
-Y
+  kapply manifests/08-strict.yaml >/dev/null
   printf '%s$ kubectl apply -f strict.yaml   %s# PeerAuthentication default, namespace pay, mtls: STRICT\n' "$Y" "$N"
   sleep 6
   runp "for p in pay/checkout shop/legacy; do echo \"\$p \$(kubectl -n \${p%/*} exec \${p#*/} -- wget -qO- -T 3 http://payments.pay:8080/hostname >/dev/null 2>&1 && echo allowed || echo refused)\"; done"
 }
 step_14(){ title "Task 14 · Envoy access logs for the whole mesh"
-  k apply -f - >/dev/null <<Y
-apiVersion: telemetry.istio.io/v1
-kind: Telemetry
-metadata: {name: mesh-default, namespace: istio-system}
-spec:
-  accessLogging: [{providers: [{name: envoy}]}]
-Y
+  kapply manifests/09-telemetry.yaml >/dev/null
   printf '%s$ kubectl apply -f telemetry.yaml   %s# namespace istio-system; accessLogging: providers envoy\n' "$Y" "$N"
   run k -n istio-system get telemetry
 }

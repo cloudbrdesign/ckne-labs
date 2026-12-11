@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: resolver, namespace: net}
+spec:
+  dnsConfig:
+    searches: [corp.internal]
+    options: [{name: ndots, value: "2"}]
+  containers: [{name: c, image: busybox:1.36.1, command: [sleep, "36000"]}]

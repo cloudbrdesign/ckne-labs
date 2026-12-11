@@ -1,0 +1,5 @@
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata: {name: storage-net}
+spec:
+  config: '{"cniVersion": "1.0.0", "name": "storage-net", "type": "bridge", "bridge": "br-storage", "ipam": {"type": "host-local", "subnet": "192.168.50.0/24", "rangeStart": "192.168.50.10", "rangeEnd": "192.168.50.50"}}'

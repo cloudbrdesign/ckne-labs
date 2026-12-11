@@ -31,6 +31,20 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - oldapp (outside the mesh) is denied
 - frontend's request is not visible in clear text on ckne-worker2
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-ledger.yaml`](manifests/01-ledger.yaml) |  |
+| 3. PeerAuthentication STRICT: only mTLS is accepted in bank | [`manifests/02-strict.yaml`](manifests/02-strict.yaml) |  |
+| 4. AuthorizationPolicy: only the frontend identity may call ledger | [`manifests/03-ledger-allow-frontend.yaml`](manifests/03-ledger-allow-frontend.yaml) |  |
+| 5. How it fails: an HTTP rule that ztunnel can't evaluate denies everyone | [`manifests/04-ledger-allow-frontend.yaml`](manifests/04-ledger-allow-frontend.yaml) |  |
+| 5. How it fails: an HTTP rule that ztunnel can't evaluate denies everyone | [`manifests/05-ledger-allow-frontend.yaml`](manifests/05-ledger-allow-frontend.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (274 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (253 s).

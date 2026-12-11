@@ -1,0 +1,9 @@
+# clustermesh values (each cluster gets its own NodePort: 32379 for ckne, 32380 for ckne2)
+clustermesh:
+  useAPIServer: true
+  apiserver: {service: {type: NodePort, nodePort: 32379}, tls: {auto: {enabled: true, method: helm}}}
+  config:
+    enabled: true
+    clusters:
+    - {name: ckne,  address: ${CKNE_IP},  port: 32379}
+    - {name: ckne2, address: ${CKNE2_IP}, port: 32380}

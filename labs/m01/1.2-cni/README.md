@@ -32,6 +32,16 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - pod a (ckne-worker) can ping pod b (ckne-worker2)
 - pod b sees pod a's own IP as the source, not a node IP (no NAT)
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 3. Write a CNI config on each node: ptp plugin + host-local IPAM for that node's pod CIDR | [`files/10-ckne-ptp.conflist`](files/10-ckne-ptp.conflist) | `${CIDR}` |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (50 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (41 s).

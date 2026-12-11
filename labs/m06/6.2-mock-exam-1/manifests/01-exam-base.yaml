@@ -1,0 +1,28 @@
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata: {name: gateway-pool}
+spec:
+  blocks: [{start: "${PRE}.255.200", stop: "${PRE}.255.210"}]
+  serviceSelector: {matchExpressions: [{key: io.cilium.gateway/owning-gateway, operator: Exists}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: shop-gw, namespace: shop}
+spec:
+  gatewayClassName: cilium
+  listeners: [{name: http, port: 80, protocol: HTTP}]
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: ckne-selfsigned}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: ckne-ca, namespace: cert-manager}
+spec: {isCA: true, commonName: CKNE Mock CA, secretName: ckne-ca, privateKey: {algorithm: ECDSA, size: 256}, issuerRef: {name: ckne-selfsigned, kind: ClusterIssuer}}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: ckne-ca}
+spec: {ca: {secretName: ckne-ca}}

@@ -1,0 +1,6 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: deny-attacker, namespace: bank}
+spec:
+  endpointSelector: {matchLabels: {app: web}}
+  ingressDeny: [{fromEndpoints: [{matchLabels: {app: attacker}}]}]

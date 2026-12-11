@@ -1,0 +1,7 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: shop-tls, namespace: shop}
+spec:
+  secretName: shop-tls
+  dnsNames: [shop.ckne.test]
+  issuerRef: {name: ckne-ca, kind: ClusterIssuer}

@@ -5,67 +5,7 @@ source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 lab_setup(){
   k create ns store >/dev/null
-  k -n store apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: web}
-spec:
-  replicas: 2
-  selector: {matchLabels: {app: web}}
-  template:
-    metadata: {labels: {app: web}}
-    spec: {containers: [{name: web, image: "$AGNHOST", args: ["netexec", "--http-port=8080"]}]}
----
-apiVersion: v1
-kind: Service
-metadata: {name: web}
-spec:
-  selector: {app: web}
-  ports: [{port: 80, targetPort: 9090}]       # break 1: the pods listen on 8080
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: api}
-spec:
-  replicas: 2
-  selector: {matchLabels: {app: api}}
-  template:
-    metadata: {labels: {app: api}}
-    spec:
-      containers:
-      - name: api
-        image: "$AGNHOST"
-        args: ["netexec", "--http-port=8080"]
-        readinessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 3}   # break 2: nothing listens on 8081
----
-apiVersion: v1
-kind: Service
-metadata: {name: api}
-spec:
-  selector: {app: api}
-  ports: [{port: 80, targetPort: 8080}]
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: front}
-spec:
-  replicas: 1
-  selector: {matchLabels: {app: front}}
-  template:
-    metadata: {labels: {app: front}}
-    spec:
-      nodeSelector: {kubernetes.io/hostname: ckne-worker}
-      containers: [{name: front, image: "$AGNHOST", args: ["netexec", "--http-port=8080"]}]
----
-apiVersion: v1
-kind: Service
-metadata: {name: front}
-spec:
-  type: NodePort
-  externalTrafficPolicy: Local                 # break 3: the only pod is on ckne-worker
-  selector: {app: front}
-  ports: [{port: 80, targetPort: 8080}]
-Y
+  kapply manifests/01-store.yaml -n store >/dev/null
   k -n store run client --image=busybox:1.36.1 -- sleep 3600 >/dev/null
   k -n store rollout status deploy/web --timeout=120s >/dev/null; k -n store rollout status deploy/front --timeout=120s >/dev/null
   k -n store wait --for=condition=Ready pod/client --timeout=120s >/dev/null; sleep 5

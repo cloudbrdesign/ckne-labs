@@ -1,0 +1,10 @@
+apiVersion: cilium.io/v2
+kind: CiliumEgressGatewayPolicy
+metadata: {name: billing-egress}
+spec:
+  selectors:
+  - podSelector: {matchLabels: {app: billing, io.kubernetes.pod.namespace: default}}
+  destinationCIDRs: ["${EXT_IP}/32"]
+  egressGateway:
+    nodeSelector: {matchLabels: {egress-gateway: "true"}}
+    interface: eth0

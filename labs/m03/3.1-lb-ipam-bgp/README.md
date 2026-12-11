@@ -33,6 +33,21 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - the BGP router has a route to web-bgp's address
 - the router reaches web-bgp through that route
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 2. LB IPAM: give Cilium a pool of addresses to hand out | [`manifests/01-pool.yaml`](manifests/01-pool.yaml) | `${PRE}` |
+| 4. L2 announcements: one node answers ARP for the address | [`manifests/02-l2-policy.yaml`](manifests/02-l2-policy.yaml) |  |
+| 5. BGP: a router outside the cluster, ASN 65001 | [`files/frr/daemons`](files/frr/daemons) |  |
+| 5. BGP: a router outside the cluster, ASN 65001 | [`files/frr/frr.conf`](files/frr/frr.conf) | `${SUBNET}` |
+| 5. BGP: a router outside the cluster, ASN 65001 | [`files/frr/vtysh.conf`](files/frr/vtysh.conf) |  |
+| 6. Peer the nodes with the router and advertise the Service's address | [`manifests/03-bgp.yaml`](manifests/03-bgp.yaml) | `${FRR_IP}` |
+<!-- files:end -->
+
 ## Tested
 
 19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (194 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (142 s).
