@@ -64,6 +64,9 @@ step_4(){ title "Make traffic: healthy, refused by L7, wrong names, and an intru
   note "waiting 30 s for Prometheus to scrape the new counts ..."; sleep 30
 }
 step_5(){ title "Read the health of the network from Prometheus"
+  # rate() needs the counter to rise between two scrapes; if the series was born with its full count, add a request and wait (silent)
+  local i; for i in $(seq 1 12); do has 'sum(rate(hubble_http_requests_total{status="200"}[2m])) > 0' && break
+    k exec client -- wget -qO- -T 3 "http://server:8080/echo?msg=again$i" >/dev/null 2>&1; sleep 5; done
   prom 'sum by (verdict) (hubble_flows_processed_total)'
   prom 'sum by (reason) (hubble_drop_total)'
   prom 'sum by (rcode) (hubble_dns_responses_total)'

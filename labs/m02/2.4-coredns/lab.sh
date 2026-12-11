@@ -9,6 +9,8 @@ lab_setup(){
   kapply manifests/01-corp-dns.yaml -n corp-dns >/dev/null
   k run client --image=busybox:1.36.1 -- sleep 3600 >/dev/null
   k -n corp-dns rollout status deploy/corp-dns --timeout=120s >/dev/null; k wait --for=condition=Ready pod/client --timeout=120s >/dev/null
+  # a Ready pod is not yet a DNS server reachable on its Service IP: wait until it answers (silent)
+  local i; for i in $(seq 1 30); do k exec client -- nslookup -timeout=1 app.corp.example "$(corpip)" >/dev/null 2>&1 && break; sleep 2; done
 }
 corpip(){ k -n corp-dns get svc corp-dns -o jsonpath='{.spec.clusterIP}'; }
 step_1(){ title "Before: the cluster's DNS doesn't know corp.example"
