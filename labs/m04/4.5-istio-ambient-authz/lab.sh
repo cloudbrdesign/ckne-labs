@@ -36,9 +36,16 @@ step_1(){ title "Before the mesh: everyone reaches ledger, in clear text"
   printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "tcp port 8080 or tcp port 15008"   %s# on ckne-worker2, while frontend calls ledger\n' "$Y" "$N"
   capture; grep -m1 "$SECRET" "$CAP" | cut -c1-110; summary
 }
+enrolled(){ local p; p=$(k -n bank get pods -o jsonpath='{range .items[*]}{.metadata.annotations.ambient\.istio\.io/redirection}{"\n"}{end}')
+  [ -n "$p" ] && ! echo "$p" | grep -qv '^enabled$'; }
 step_2(){ title "Join the mesh: one namespace label, and ztunnel carries the traffic over mTLS"
   run k label namespace bank istio.io/dataplane-mode=ambient
-  sleep 8
+  # istio-cni enrolls each pod on its own, a few seconds after the label: wait until every pod in bank is redirected
+  # and a call goes through, so the capture below only sees mesh traffic
+  local i; for i in $(seq 1 60); do enrolled && break; sleep 2; done
+  for i in $(seq 1 10); do call bank/frontend >/dev/null && break; sleep 1; done; sleep 2
+  runp "kubectl -n bank get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,REDIRECTION:.metadata.annotations.ambient\\.istio\\.io/redirection'"
+  note "istio-cni marks a pod with ambient.istio.io/redirection=enabled once it has sent the pod's traffic to ztunnel. Until then the pod still talks plain TCP: capture before that and you can catch packets to port 8080."
   printf '%s$ kubectl exec tcpdump -- tcpdump -ni any -A "tcp port 8080 or tcp port 15008"%s\n' "$Y" "$N"
   capture; grep -m2 ' IP .*\.15008: ' "$CAP" | cut -c1-110; summary
   local zt; zt=$(k -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName=ckne-worker2 -o name)
@@ -83,7 +90,7 @@ check_1(){ expect "namespace bank is in the ambient mesh" sh -c "kubectl --conte
 check_2(){ expect "frontend (sa frontend) reaches ledger" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
 check_3(){ expect "intruder (sa intruder) is denied" sh -c "! kubectl --context $CTX -n bank exec intruder -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
 check_4(){ expect "oldapp (outside the mesh) is denied" sh -c "! kubectl --context $CTX -n legacy exec oldapp -- wget -qO- -T 3 http://ledger.bank:8080/hostname"; }
-check_5(){ capture; expect "frontend's request is not visible in clear text on ckne-worker2" sh -c "grep -q '15008' '$CAP' && ! grep -q '$SECRET' '$CAP'"; }
+check_5(){ capture; expect "frontend's request is not visible in clear text on ckne-worker2 (HBONE only, 0 packets to port 8080)" sh -c "grep -q '15008' '$CAP' && ! grep -q '$SECRET' '$CAP' && ! grep -q ' IP .*\.8080: ' '$CAP'"; }
 c6(){ waypoint_ready && [ "$(k -n bank get svc ledger -o jsonpath='{.metadata.labels.istio\.io/use-waypoint}')" = waypoint ]; }
 check_6(){ expect "the bank waypoint is Programmed and Service ledger uses it" c6; }
 check_7(){ expect "frontend's GET is allowed, its POST is refused by the waypoint (403)" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=get' && kubectl --context $CTX -n bank exec frontend -- timeout 8 wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | grep -q 403"; }
