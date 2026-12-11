@@ -76,7 +76,7 @@ step_6(){ title "The standard API: MCS-API ServiceExport and ServiceImport, and 
   printf '%s$ helm upgrade cilium cilium/cilium -n kube-system --reuse-values --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true   %s# in each cluster\n' "$Y" "$N"
   local c; for c in "$CTX" "$CTX2"; do
     helm --kube-context "$c" upgrade cilium cilium/cilium --version "$CILIUM_VERSION" -n kube-system --reuse-values \
-      --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true --wait --timeout 6m >/dev/null || echo "helm upgrade failed on ${c#kind-}"
+      --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true >/dev/null || echo "helm upgrade failed on ${c#kind-}"   # no --wait: the restarts below are waited for
     kubectl --context "$c" -n kube-system rollout restart ds/cilium deploy/cilium-operator deploy/clustermesh-apiserver >/dev/null
   done
   for c in "$CTX" "$CTX2"; do kubectl --context "$c" -n kube-system rollout status ds/cilium --timeout=5m >/dev/null
