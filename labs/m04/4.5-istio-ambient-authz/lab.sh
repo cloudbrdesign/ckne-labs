@@ -26,7 +26,7 @@ call(){ k -n "${1%/*}" exec "${1#*/}" -- timeout 8 wget -qO- -T 3 "http://ledger
 matrix(){ local c; printf '%-16s %s\n' CLIENT "-> ledger.bank:8080"
   for c in $CLIENTS; do printf '%-16s %s\n' "$c" "$(call "$c" >/dev/null && echo allowed || echo denied)"; done; }
 CAP=$(mktemp)
-lip(){ k -n bank get pod -l app=ledger -o jsonpath='{.items[0].status.podIP}'; }   # only ledger's traffic: other pods on ckne-worker2 (CoreDNS's liveness probes) also use port 8080
+lip(){ k -n bank get pod -l app=ledger -o jsonpath='{.items[0].status.podIP}'; }   # only ledger's traffic: other pods on ckne-worker2 can get requests on port 8080 too (seen every 10 s in job 174)
 capture(){ k exec tcpdump -- sh -c "timeout 8 tcpdump -ni any -A -s0 'host $(lip) and (tcp port 8080 or tcp port 15008)' 2>/dev/null" > "$CAP" &
   sleep 2; local i; for i in 1 2 3; do call bank/frontend >/dev/null; sleep 0.5; done; wait; }
 summary(){ printf 'packets to port 8080: %s   to port 15008 (HBONE): %s   lines containing "%s": %s\n' \
