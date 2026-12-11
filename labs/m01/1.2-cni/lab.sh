@@ -20,21 +20,9 @@ step_2(){ title "What every node already has: CNI plugin binaries, and a pod CID
 }
 step_3(){ title "Write a CNI config on each node: ptp plugin + host-local IPAM for that node's pod CIDR"
   for n in $(NODES); do
-    cidr=$(podcidr "$n")
-    conf=$(cat <<C
-{
-  "cniVersion": "1.0.0",
-  "name": "ckne-ptp",
-  "plugins": [
-    { "type": "ptp", "ipMasq": false, "mtu": 1500,
-      "ipam": { "type": "host-local", "ranges": [[{ "subnet": "$cidr" }]], "routes": [{ "dst": "0.0.0.0/0" }] } },
-    { "type": "portmap", "capabilities": { "portMappings": true } }
-  ]
-}
-C
-)
-    printf '%s\n' "$conf" | docker exec -i "$n" sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
-    echo "wrote /etc/cni/net.d/10-ckne-ptp.conflist on $n (subnet $cidr)"
+    local CIDR; CIDR=$(podcidr "$n")   # files/10-ckne-ptp.conflist: ${CIDR} is this node's pod CIDR
+    render files/10-ckne-ptp.conflist | docker exec -i "$n" sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
+    echo "wrote /etc/cni/net.d/10-ckne-ptp.conflist on $n (subnet $CIDR)"
   done
   run node_sh ckne-worker 'cat /etc/cni/net.d/10-ckne-ptp.conflist'
 }
@@ -60,6 +48,21 @@ step_6(){ title "Two pods on different nodes reach each other directly, without 
   run k exec a -- wget -qO- "http://$(k get pod b -o jsonpath='{.status.podIP}'):8080/clientip"; echo
   echo "pod a is $(k get pod a -o jsonpath='{.status.podIP}'); a connection from a arrives at b from: $(seen_by_b)"
 }
+step_7(){ title "MTU: the CNI config sets each pod's interface MTU, and a pod keeps the MTU it was created with"
+  run docker exec ckne-worker cat /sys/class/net/eth0/mtu
+  run k exec a -- cat /sys/class/net/eth0/mtu
+  note "Our config says \"mtu\": 1500, the same as the node's eth0. An overlay (VXLAN adds 50 bytes) needs the pod MTU below the node's."
+  local CIDR; CIDR=$(podcidr ckne-worker)   # files/10-ckne-ptp-mtu1400.conflist: the same config with "mtu": 1400
+  render files/10-ckne-ptp-mtu1400.conflist | docker exec -i ckne-worker sh -c 'cat > /etc/cni/net.d/10-ckne-ptp.conflist'
+  run node_sh ckne-worker 'grep -o "\"mtu\": [0-9]*" /etc/cni/net.d/10-ckne-ptp.conflist'
+  k delete pod c --ignore-not-found --wait=true >/dev/null 2>&1
+  run k run c --image=busybox:1.36.1 --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 3600
+  k wait --for=condition=Ready pod/c --timeout=120s >/dev/null
+  run k exec c -- cat /sys/class/net/eth0/mtu
+  run k exec a -- cat /sys/class/net/eth0/mtu
+  run k exec c -- ping -c 1 -s 1372 "$(k get pod b -o jsonpath='{.status.podIP}')"
+  note "The plugin sets the MTU when it creates the pod's interface: c got 1400, a still has 1500 until it is recreated. Cilium sets it for you (Helm value mtu)."
+}
 check_1(){ expect "all nodes Ready" sh -c "[ \$(kubectl --context $CTX get nodes --no-headers | grep -vc ' Ready ') = 0 ]"; }
 check_2(){ for n in $(NODES); do expect "$n has a CNI config in /etc/cni/net.d" docker exec "$n" sh -c 'ls /etc/cni/net.d/*.conflist'; done; }
 check_3(){ expect "CoreDNS is available" k -n kube-system wait --for=condition=Available deploy/coredns --timeout=5s; }
@@ -69,4 +72,5 @@ seen_by_b(){ # pod b runs Kubernetes' test server (agnhost netexec); /clientip a
 }
 check_5(){ local seen ipa; ipa=$(k get pod a -o jsonpath='{.status.podIP}' 2>/dev/null); seen=$(seen_by_b 2>/dev/null)
   expect "pod b sees pod a's own IP ($ipa) as the source, not a node IP (no NAT)" test -n "$seen" -a "$seen" = "$ipa"; }
+check_6(){ expect "pod c (created after the change) has MTU 1400 on eth0" sh -c "[ \"\$(kubectl --context $CTX exec c -- cat /sys/class/net/eth0/mtu | tr -d '\\r')\" = 1400 ]"; }
 lab_main "$@"

@@ -5,13 +5,7 @@ source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 NETSHOOT=nicolaka/netshoot:v0.13
 SAMPLES="https://raw.githubusercontent.com/istio/istio/$ISTIO_VERSION/samples"
 # istiod: one tracing provider, Jaeger's OpenTelemetry (OTLP gRPC) collector
-VALS=$(mktemp); cat > "$VALS" <<V
-meshConfig:
-  enableTracing: true
-  extensionProviders:
-  - name: jaeger
-    opentelemetry: {port: 4317, service: jaeger-collector.istio-system.svc.cluster.local}
-V
+VALS=$(mktemp); render files/istiod-values.yaml > "$VALS"
 ISTIOD_EXTRA="-f $VALS"
 lab_setup(){
   k apply -f "$SAMPLES/addons/jaeger.yaml" >/dev/null
@@ -42,22 +36,7 @@ step_1(){ title "Bookinfo in the ambient mesh: the page works, but nothing is tr
   note "ztunnel is L4: it can't see HTTP requests, so it can't make spans. Tracing in ambient needs a waypoint."
 }
 step_2(){ title "Add a waypoint and turn on tracing for the whole mesh"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: waypoint, namespace: bookinfo, labels: {istio.io/waypoint-for: service}}
-spec:
-  gatewayClassName: istio-waypoint
-  listeners: [{name: mesh, port: 15008, protocol: HBONE}]
----
-apiVersion: telemetry.istio.io/v1
-kind: Telemetry
-metadata: {name: mesh-default, namespace: istio-system}
-spec:
-  tracing:
-  - providers: [{name: jaeger}]
-    randomSamplingPercentage: 100
-Y
+  kapply manifests/01-waypoint-and-tracing.yaml >/dev/null
   run k label namespace bookinfo istio.io/use-waypoint=waypoint
   local i; for i in $(seq 1 60); do waypoint_ready && break; sleep 3; done
   B rollout status deploy/waypoint --timeout=180s >/dev/null 2>&1
@@ -73,16 +52,7 @@ step_3(){ title "One request, one trace: a span for every hop through the waypoi
   note "+ms: when the span started, after the first one. Then its duration, the service and the operation (host:port/path)."
 }
 step_4(){ title "Make ratings slow: a 2-second delay injected at the waypoint"
-  k apply -f - >/dev/null <<Y
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata: {name: ratings-delay, namespace: bookinfo}
-spec:
-  hosts: [ratings]
-  http:
-  - fault: {delay: {percentage: {value: 100}, fixedDelay: 2s}}
-    route: [{destination: {host: ratings}}]
-Y
+  kapply manifests/02-ratings-delay.yaml >/dev/null
   run k -n bookinfo get virtualservice
   sleep 5
   printf '%s$ kubectl -n bookinfo exec client -- curl … /productpage%s\n' "$Y" "$N"; page; sleep 8
@@ -95,9 +65,23 @@ step_5(){ title "Remove the fault: the request is fast again"
   sleep 5
   printf '%s$ kubectl -n bookinfo exec client -- curl … /productpage%s\n' "$Y" "$N"; page
 }
+alog(){ B logs deploy/waypoint --since=2m 2>/dev/null | grep -E '^\[[0-9]{4}-' ; }
+step_6(){ title "Access logs: one line per request, written by the waypoint's Envoy"
+  runp "kubectl -n bookinfo logs deploy/waypoint --since=2m | grep -c '\"GET '"
+  note "No access logs yet: they are off unless a Telemetry resource asks for them. One Telemetry per scope, so we add accessLogging to mesh-default (tracing stays)."
+  applyy manifests/03-mesh-default-access-logs.yaml
+  local i; for i in $(seq 1 20); do page >/dev/null; sleep 3; alog | grep -q 'GET /productpage' && break; done
+  printf '%s$ kubectl -n bookinfo exec client -- curl … /productpage%s\n' "$Y" "$N"; page; sleep 3
+  runp "kubectl -n bookinfo logs deploy/waypoint --since=2m | grep '\"GET ' | tail -4 | cut -c1-220"
+  note "Envoy's default format: start time, method, path, protocol, response code, flags, bytes, duration (ms), upstream time, then client, host and upstream addresses."
+  local zt; zt=$(k -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName="$(B get pod -l app=productpage -o jsonpath='{.items[0].spec.nodeName}')" -o name)
+  runp "kubectl -n istio-system logs $zt --since=2m | grep 'connection complete' | tail -1 | cut -c1-260"
+  note "ztunnel logs every connection (L4: identities, bytes) whether or not you ask; the waypoint logs every HTTP request once accessLogging is on."
+}
 check_1(){ expect "productpage answers 200 through the mesh" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s -o /dev/null -w '%{http_code}' http://productpage:9080/productpage | grep -q 200"; }
 check_2(){ expect "the bookinfo waypoint is Programmed" waypoint_ready; }
 check_3(){ page >/dev/null; sleep 8
   expect "Jaeger has a trace with 4 or more spans" sh -c "[ \$(kubectl --context $CTX -n bookinfo exec client -- curl -s '$J/traces?service=$(svc)&limit=1&lookback=2m' | jq '.data[0].spans | length') -ge 4 ]"; }
 check_4(){ expect "a span mentions ratings" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s '$J/traces?service=$(svc)&limit=1&lookback=2m' | jq -r '.data[0].spans[].operationName' | grep -q ratings"; }
+check_5(){ expect "the waypoint writes access logs for requests to productpage" sh -c "kubectl --context $CTX -n bookinfo exec client -- curl -s -o /dev/null http://productpage:9080/productpage; sleep 3; kubectl --context $CTX -n bookinfo logs deploy/waypoint --since=5m | grep -q '\"GET /productpage'"; }
 lab_main "$@"

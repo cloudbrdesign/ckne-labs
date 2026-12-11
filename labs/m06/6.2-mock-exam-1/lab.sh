@@ -7,7 +7,7 @@
 LAB_ID=6.2; LAB_TITLE="Mock exam 1"; CLUSTER_PROFILE=full
 CILIUM_EXTRA="--set egressGateway.enabled=true --set bpf.masquerade=true"
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"
+DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"; mkdir -p "$ANS"
 AG=registry.k8s.io/e2e-test-images/agnhost:2.52
 NS_IMG=nicolaka/netshoot:v0.13
 EXT=ckne-ext
@@ -26,7 +26,7 @@ lab_setup(){
   mkdir -p "$ANS"; rm -f "$ANS"/*.txt
   docker pull -q $AG >/dev/null; docker rm -f "$EXT" >/dev/null 2>&1
   docker run -d --name "$EXT" --network kind $AG netexec --http-port=8080 >/dev/null
-  local p; p=$(pre)
+  local PRE; PRE=$(pre)
   for n in shop bank locked pay vault ops net; do k create namespace $n >/dev/null; done
   # shop: web (Service with a broken selector), web-v2, api, edge (LoadBalancer waiting for a pool), a gateway, clients
   deploy shop web; deploy shop web-v2; deploy shop api; deploy shop edge
@@ -35,47 +35,13 @@ lab_setup(){
   k -n shop expose deployment api --port=8080 >/dev/null
   k -n shop expose deployment edge --port=80 --target-port=8080 --type=LoadBalancer >/dev/null
   podx shop client client "" "" $NS_IMG; podx shop batch batch ckne-worker2
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: gateway-pool}
-spec:
-  blocks: [{start: "$p.255.200", stop: "$p.255.210"}]
-  serviceSelector: {matchExpressions: [{key: io.cilium.gateway/owning-gateway, operator: Exists}]}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: shop-gw, namespace: shop}
-spec:
-  gatewayClassName: cilium
-  listeners: [{name: http, port: 80, protocol: HTTP}]
----
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata: {name: ckne-selfsigned}
-spec: {selfSigned: {}}
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata: {name: ckne-ca, namespace: cert-manager}
-spec: {isCA: true, commonName: CKNE Mock CA, secretName: ckne-ca, privateKey: {algorithm: ECDSA, size: 256}, issuerRef: {name: ckne-selfsigned, kind: ClusterIssuer}}
----
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata: {name: ckne-ca}
-spec: {ca: {secretName: ckne-ca}}
-Y
+  kapply manifests/01-exam-base.yaml >/dev/null
   # bank: ledger, frontend, intruder (task 10)
   deploy bank ledger ckne-worker2; k -n bank expose deployment ledger --port=8080 >/dev/null
   podx bank frontend frontend ckne-worker; podx bank intruder intruder ckne-worker
   # locked: an app behind an egress default deny that also blocks DNS (task 11)
   podx locked app app
-  k -n locked apply -f - >/dev/null <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: default-deny-egress}
-spec: {podSelector: {}, policyTypes: [Egress]}
-Y
+  kapply manifests/02-default-deny-egress.yaml -n locked >/dev/null
   # pay: payments and two callers with their own service accounts, not yet in the mesh (task 13)
   for s in payments checkout refund; do k -n pay create serviceaccount $s >/dev/null; done
   deploy pay payments ckne-worker2; k -n pay patch deployment payments -p '{"spec":{"template":{"spec":{"serviceAccountName":"payments"}}}}' >/dev/null
@@ -83,14 +49,7 @@ Y
   podx pay checkout checkout ckne-worker checkout; podx pay refund refund ckne-worker refund
   # vault + ops: a guarded service and a pod that keeps knocking (task 14)
   deploy vault secrets ckne-worker2; k -n vault expose deployment secrets --port=8080 >/dev/null
-  k -n vault apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: secrets-readers}
-spec:
-  endpointSelector: {matchLabels: {app: secrets}}
-  ingress: [{fromEndpoints: [{matchLabels: {app: reader}}]}]
-Y
+  kapply manifests/03-secrets-readers.yaml -n vault >/dev/null
   k -n ops run scanner --image=busybox:1.36.1 --labels=app=scanner -- sh -c 'while true; do wget -qO- -T 2 http://secrets.vault:8080/hostname; sleep 3; done' >/dev/null
   k -n ops run reporter --image=busybox:1.36.1 --labels=app=reporter -- sleep 36000 >/dev/null
   note "waiting for the exam workloads ..."
@@ -128,7 +87,7 @@ step_4(){ title "Task 4 · NodePort Service shop/api-np on port 30080"
 }
 step_5(){ title "Task 5 · legacy.corp.internal resolves to 10.10.10.10 for every pod"
   runp "kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | head -3"
-  k -n kube-system get cm coredns -o json | jq '.data.Corefile |= sub("\\.:53 \\{\n"; ".:53 {\n    hosts {\n        10.10.10.10 legacy.corp.internal\n        fallthrough\n    }\n")' | k replace -f - >/dev/null
+  k -n kube-system get cm coredns -o json | jq --arg b "$(render files/legacy-hosts.Corefile)" '.data.Corefile |= sub("\\.:53 \\{\n"; ".:53 {\n" + $b + "\n")' | k replace -f - >/dev/null
   printf '%s$ kubectl -n kube-system edit cm coredns   %s# add a hosts block inside .:53 { … }\n' "$Y" "$N"
   runp "kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | head -6"
   run k -n kube-system rollout restart deploy/coredns; k -n kube-system rollout status deploy/coredns --timeout=120s >/dev/null
@@ -136,48 +95,22 @@ step_5(){ title "Task 5 · legacy.corp.internal resolves to 10.10.10.10 for ever
   runp "kubectl -n shop exec client -- nslookup -type=A legacy.corp.internal. | tail -2"
 }
 step_6(){ title "Task 6 · HTTPRoute shop: /api to api, everything else to web"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: shop, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [$HOST]
-  rules:
-  - matches: [{path: {type: PathPrefix, value: /api}}]
-    filters: [{type: URLRewrite, urlRewrite: {path: {type: ReplacePrefixMatch, replacePrefixMatch: /}}}]
-    backendRefs: [{name: api, port: 8080}]
-  - backendRefs: [{name: web, port: 80}]
-Y
+  kapply manifests/04-httproute-shop.yaml >/dev/null
   printf '%s$ kubectl apply -f httproute-shop.yaml   %s# hostnames: [%s]; /api -> api:8080 with the /api prefix replaced by /; / -> web:80\n' "$Y" "$N" "$HOST"
   sleep 4; run k -n shop get httproute shop
   runp "kubectl -n shop exec client -- curl -s -m 3 -H 'Host: $HOST' http://$(gwip)/api/hostname; echo"
   runp "kubectl -n shop exec client -- curl -s -m 3 -H 'Host: $HOST' http://$(gwip)/hostname; echo"
 }
 step_7(){ title "Task 7 · Canary: 80% web, 20% web-v2 on canary.ckne.test"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: canary, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [canary.ckne.test]
-  rules: [{backendRefs: [{name: web, port: 80, weight: 80}, {name: web-v2, port: 80, weight: 20}]}]
-Y
+  kapply manifests/05-httproute-canary.yaml >/dev/null
   printf '%s$ kubectl apply -f httproute-canary.yaml   %s# backendRefs: web weight 80, web-v2 weight 20\n' "$Y" "$N"
   sleep 4
   runp "kubectl -n shop exec client -- sh -c 'for i in \$(seq 1 50); do curl -s -m 3 -H \"Host: canary.ckne.test\" http://$(gwip)/hostname; echo; done' | sed 's/-[a-z0-9]*-[a-z0-9]*\$//' | sort | uniq -c"
 }
 step_8(){ title "Task 8 · LoadBalancer Service shop/edge gets an address from edge-pool"
   run k -n shop get svc edge
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: edge-pool}
-spec:
-  blocks: [{start: "$(pre).255.240", stop: "$(pre).255.250"}]
-  serviceSelector: {matchLabels: {pool: edge}}
-Y
+  local PRE; PRE=$(pre)
+  kapply manifests/06-edge-pool.yaml >/dev/null
   printf '%s$ kubectl apply -f edge-pool.yaml   %s# blocks: %s.255.240-250; serviceSelector: pool=edge\n' "$Y" "$N" "$(pre)"
   run k -n shop label service edge pool=edge
   sleep 5; run k -n shop get svc edge
@@ -185,61 +118,28 @@ Y
 step_9(){ title "Task 9 · shop/batch reaches ckne-ext through ckne-worker, with ckne-worker's address"
   runp "kubectl -n shop exec batch -- wget -qO- -T 3 http://$(cip $EXT):8080/clientip; echo"
   run k label node ckne-worker egress-node=true
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumEgressGatewayPolicy
-metadata: {name: batch-egress}
-spec:
-  selectors: [{podSelector: {matchLabels: {app: batch, io.kubernetes.pod.namespace: shop}}}]
-  destinationCIDRs: ["$(cip $EXT)/32"]
-  egressGateway: {nodeSelector: {matchLabels: {egress-node: "true"}}, egressIP: "$(nip ckne-worker)"}
-Y
+  local EXT_IP EGRESS_IP; EXT_IP=$(cip $EXT); EGRESS_IP=$(nip ckne-worker)
+  kapply manifests/07-batch-egress.yaml >/dev/null
   printf '%s$ kubectl apply -f batch-egress.yaml   %s# podSelector app=batch in shop; destination %s/32; gateway: egress-node=true, egressIP %s\n' "$Y" "$N" "$(cip $EXT)" "$(nip ckne-worker)"
   local i; for i in $(seq 1 20); do [ "$(k -n shop exec batch -- wget -qO- -T 3 http://$(cip $EXT):8080/clientip 2>/dev/null | cut -d: -f1)" = "$(nip ckne-worker)" ] && break; sleep 2; done
   runp "kubectl -n shop exec batch -- wget -qO- -T 3 http://$(cip $EXT):8080/clientip; echo"
 }
 step_10(){ title "Task 10 · Only frontend may reach bank/ledger on 8080"
-  k apply -f - >/dev/null <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: ledger-ingress, namespace: bank}
-spec:
-  podSelector: {matchLabels: {app: ledger}}
-  policyTypes: [Ingress]
-  ingress: [{from: [{podSelector: {matchLabels: {app: frontend}}}], ports: [{protocol: TCP, port: 8080}]}]
-Y
+  kapply manifests/08-ledger-ingress.yaml >/dev/null
   printf '%s$ kubectl apply -f ledger-ingress.yaml   %s# podSelector app=ledger; from app=frontend; TCP 8080\n' "$Y" "$N"
   sleep 3
   runp "for p in frontend intruder; do echo \"\$p \$(kubectl -n bank exec \$p -- wget -qO- -T 2 http://ledger:8080/hostname >/dev/null 2>&1 && echo allowed || echo blocked)\"; done"
 }
 step_11(){ title "Task 11 · locked/app can resolve names again, and nothing else"
   runp "kubectl -n locked exec app -- nslookup web.shop.svc.cluster.local 2>&1 | tail -1"
-  k apply -f - >/dev/null <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: allow-dns, namespace: locked}
-spec:
-  podSelector: {}
-  policyTypes: [Egress]
-  egress:
-  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
-    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-Y
+  kapply manifests/09-allow-dns.yaml >/dev/null
   printf '%s$ kubectl apply -f allow-dns.yaml   %s# egress to kube-system/kube-dns on 53 UDP and TCP\n' "$Y" "$N"
   sleep 3
   runp "kubectl -n locked exec app -- nslookup web.shop.svc.cluster.local 2>&1 | grep Address | tail -1"
   runp "kubectl -n locked exec app -- wget -qO- -T 2 http://web.shop/hostname 2>&1 | head -1"
 }
 step_12(){ title "Task 12 · HTTPS for shop.ckne.test on shop-gw, with a certificate from ckne-ca"
-  k apply -f - >/dev/null <<Y
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata: {name: shop-tls, namespace: shop}
-spec:
-  secretName: shop-tls
-  dnsNames: [$HOST]
-  issuerRef: {name: ckne-ca, kind: ClusterIssuer}
-Y
+  kapply manifests/10-shop-tls.yaml >/dev/null
   printf '%s$ kubectl apply -f shop-tls.yaml   %s# Certificate: secretName shop-tls, dnsNames [%s], issuerRef ClusterIssuer ckne-ca\n' "$Y" "$N" "$HOST"
   k -n shop wait --for=condition=Ready certificate/shop-tls --timeout=120s >/dev/null
   run k -n shop patch gateway shop-gw --type=json -p "[{\"op\":\"add\",\"path\":\"/spec/listeners/-\",\"value\":{\"name\":\"https\",\"port\":443,\"protocol\":\"HTTPS\",\"hostname\":\"$HOST\",\"tls\":{\"mode\":\"Terminate\",\"certificateRefs\":[{\"name\":\"shop-tls\"}]}}}]"
@@ -248,15 +148,7 @@ Y
 }
 step_13(){ title "Task 13 · pay in the ambient mesh; only checkout may call payments"
   run k label namespace pay istio.io/dataplane-mode=ambient
-  k apply -f - >/dev/null <<Y
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: {name: payments-allow-checkout, namespace: pay}
-spec:
-  selector: {matchLabels: {app: payments}}
-  action: ALLOW
-  rules: [{from: [{source: {principals: [cluster.local/ns/pay/sa/checkout]}}]}]
-Y
+  kapply manifests/11-payments-authz.yaml >/dev/null
   printf '%s$ kubectl apply -f payments-authz.yaml   %s# ALLOW principals cluster.local/ns/pay/sa/checkout\n' "$Y" "$N"
   sleep 8
   runp "for p in checkout refund; do echo \"\$p \$(kubectl -n pay exec \$p -- wget -qO- -T 3 http://payments:8080/hostname >/dev/null 2>&1 && echo allowed || echo denied)\"; done"

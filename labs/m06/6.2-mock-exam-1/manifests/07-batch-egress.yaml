@@ -1,0 +1,7 @@
+apiVersion: cilium.io/v2
+kind: CiliumEgressGatewayPolicy
+metadata: {name: batch-egress}
+spec:
+  selectors: [{podSelector: {matchLabels: {app: batch, io.kubernetes.pod.namespace: shop}}}]
+  destinationCIDRs: ["${EXT_IP}/32"]
+  egressGateway: {nodeSelector: {matchLabels: {egress-node: "true"}}, egressIP: "${EGRESS_IP}"}

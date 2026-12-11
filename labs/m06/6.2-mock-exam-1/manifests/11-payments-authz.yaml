@@ -1,0 +1,7 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: payments-allow-checkout, namespace: pay}
+spec:
+  selector: {matchLabels: {app: payments}}
+  action: ALLOW
+  rules: [{from: [{source: {principals: [cluster.local/ns/pay/sa/checkout]}}]}]

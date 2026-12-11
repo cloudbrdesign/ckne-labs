@@ -22,6 +22,7 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 3. Turn on WireGuard: every node gets a key pair and a tunnel to every other node
 4. On the wire again: only WireGuard packets (UDP 51871), no clear text
 5. Inside the tunnel: cilium_wg0 sees the traffic before it's encrypted
+6. Node to node: traffic between the nodes themselves is still in clear text, until nodeEncryption
 
 ## What the check looks for
 
@@ -29,10 +30,23 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - ckne-worker and ckne-worker2 have a cilium_wg0 device
 - the request's text is not visible on ckne-worker2's eth0
 - the client still reaches the server
+- node to node (ckne-worker to hostweb on ckne-worker2) is not visible in clear text on eth0
+- ckne-worker still reaches hostweb on ckne-worker2
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-server.yaml`](manifests/01-server.yaml) |  |
+| 6. Node to node: traffic between the nodes themselves is still in clear text, until nodeEncryption | [`manifests/02-hostweb.yaml`](manifests/02-hostweb.yaml) |  |
+<!-- files:end -->
 
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (271 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (232 s).
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (271 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (232 s). Step 6 (node-to-node encryption) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (332 s, job 163).
 
 ## Walkthrough: copy, paste, compare
 
@@ -221,22 +235,75 @@ Anyone with root on a node can still read the traffic there. WireGuard protects 
 
 **What to look for:** the card number again: WireGuard protects the wire, not the node.
 
-### 6. Check your work
+### 6. Node to node: traffic between the nodes themselves is still in clear text, until nodeEncryption
 
-Grade the cluster the way an exam task is graded. The check looks for WireGuard with 2 peers, cilium_wg0 on both workers, no clear text on eth0, and a working app.
+So far WireGuard covers pod-to-pod traffic. [`manifests/02-hostweb.yaml`](manifests/02-hostweb.yaml) starts hostweb, a small web server that uses ckne-worker2's own network (`hostNetwork: true`, port 8090). The caller is the node ckne-worker itself, not a pod, so this traffic is node to node. We capture it on ckne-worker2's eth0, turn on `encryption.nodeEncryption`, and capture again. Run these from this lab's folder (`labs/m04/4.3-wireguard`).
+
+```bash
+kubectl apply -f manifests/02-hostweb.yaml
+kubectl wait --for=condition=Ready pod/hostweb --timeout=120s
+W2=$(kubectl get node ckne-worker2 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+docker exec ckne-worker curl -s http://$W2:8090/echo?msg=card-4111-1111; echo
+kubectl exec tcpdump -- timeout 8 tcpdump -ni eth0 -A -s0 'tcp port 8090 or udp port 51871' > cap.txt 2>/dev/null &
+sleep 2; for i in 1 2 3; do docker exec ckne-worker curl -s -m 3 "http://$W2:8090/echo?msg=card-4111-1111" >/dev/null; done; wait
+grep -m2 'card-4111-1111' cap.txt | cut -c1-120; echo "packets captured: $(grep -c ' IP ' cap.txt)   lines containing \"card-4111-1111\": $(grep -c card-4111-1111 cap.txt)"
+helm upgrade cilium cilium/cilium --version 1.20.5 -n kube-system --reuse-values --set encryption.nodeEncryption=true --wait
+kubectl -n kube-system rollout restart ds/cilium
+kubectl -n kube-system rollout status ds/cilium --timeout=300s
+kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.encrypt-node}'; echo
+# the same capture again (repeat it if the first try still shows the card number: the agents need a few seconds)
+kubectl exec tcpdump -- timeout 8 tcpdump -ni eth0 -A -s0 'tcp port 8090 or udp port 51871' > cap.txt 2>/dev/null &
+sleep 2; for i in 1 2 3; do docker exec ckne-worker curl -s -m 3 "http://$W2:8090/echo?msg=card-4111-1111" >/dev/null; done; wait
+grep -m2 ' IP ' cap.txt | cut -c1-120; echo "packets captured: $(grep -c ' IP ' cap.txt)   lines containing \"card-4111-1111\": $(grep -c card-4111-1111 cap.txt)"
+docker exec ckne-worker curl -s http://$W2:8090/echo?msg=card-4111-1111; echo
+```
+
+Our output (job 163, 11 Dec 2026: a later run than the steps above):
+
+```text
+hostweb uses ckne-worker2's own network (hostNetwork), port 8090. The caller is the node ckne-worker, not a pod.
+$ docker exec ckne-worker curl -s http://172.18.0.3:8090/echo?msg=card-4111-1111; echo
+card-4111-1111
+$ kubectl exec tcpdump -- tcpdump -ni eth0 -A "tcp port 8090 or udp port 51871"   # while ckne-worker calls hostweb 3 times
+.v.b...FGET /echo?msg=card-4111-1111 HTTP/1.1
+card-4111-1111
+packets captured: 31   lines containing "card-4111-1111": 6
+WireGuard so far covers pod to pod only. Host-network traffic between nodes goes out as it is.
+$ helm upgrade cilium cilium/cilium -n kube-system --reuse-values --set encryption.nodeEncryption=true
+$ kubectl -n kube-system rollout restart ds/cilium
+daemonset.apps/cilium restarted
+The lab re-tested quietly until no clear text was left on the wire: 29 s.
+$ kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.encrypt-node}'; echo
+true
+$ kubectl exec tcpdump -- tcpdump -ni eth0 -A "tcp port 8090 or udp port 51871"
+05:51:04.149627 IP 172.18.0.3.51871 > 172.18.0.2.51871: UDP, length 96
+05:51:04.149958 IP 172.18.0.2.51871 > 172.18.0.3.51871: UDP, length 96
+packets captured: 44   lines containing "card-4111-1111": 0
+$ docker exec ckne-worker curl -s http://172.18.0.3:8090/echo?msg=card-4111-1111; echo
+card-4111-1111
+Node to node now goes through cilium_wg0 too. Control-plane nodes are left out on purpose (label node-role.kubernetes.io/control-plane), so the workers can always reach the API server to share their keys.
+```
+
+**What to look for:** before, the card number is on the wire between the two nodes (6 lines), because pod-to-pod WireGuard doesn't cover the nodes' own traffic. After `nodeEncryption` (beta in Cilium 1.20), only UDP 51871 packets are left, with zero lines containing the card number, and hostweb still answers. In this capture, the request (from ckne-worker) and the answer (from ckne-worker2) are both WireGuard.
+
+### 7. Check your work
+
+Grade the cluster the way an exam task is graded. The check looks for WireGuard on every agent, the cilium_wg0 devices, no clear text on the wire (pod to pod and node to node), and working traffic.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 163, 11 Dec 2026):
 
 ```text
 PASS  every Cilium agent reports WireGuard with 2 peers
 PASS  ckne-worker and ckne-worker2 have a cilium_wg0 device
 PASS  the request's text is not visible on ckne-worker2's eth0
 PASS  the client still reaches the server
-4 passed, 0 failed
+PASS  node to node (ckne-worker to hostweb on ckne-worker2) is not visible in clear text on eth0
+PASS  ckne-worker still reaches hostweb on ckne-worker2
+6 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.

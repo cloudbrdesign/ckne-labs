@@ -1,0 +1,7 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: echo-get-only, namespace: mesh}
+spec:
+  targetRefs: [{kind: Service, group: "", name: echo}]
+  action: ALLOW
+  rules: [{to: [{operation: {methods: [GET]}}]}]

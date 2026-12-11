@@ -1,0 +1,7 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: deny-quarantined, namespace: shop}
+spec:
+  endpointSelector: {matchLabels: {app: api}}
+  ingressDeny:
+  - fromEndpoints: [{matchLabels: {quarantine: "true"}}]

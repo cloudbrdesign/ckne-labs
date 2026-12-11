@@ -31,6 +31,16 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - Service api has ready endpoints
 - client reaches http://api
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-client.yaml`](manifests/01-client.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (130 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (99 s).

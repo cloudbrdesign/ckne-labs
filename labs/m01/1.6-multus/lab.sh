@@ -17,25 +17,11 @@ step_2(){ title "Install Multus $MULTUS_VERSION (thick plugin): it becomes the f
   run docker exec ckne-worker ls /etc/cni/net.d
 }
 step_3(){ title "Define a second network: a NetworkAttachmentDefinition (bridge + host-local, 192.168.50.0/24)"
-  k apply -f - <<Y
-apiVersion: k8s.cni.cncf.io/v1
-kind: NetworkAttachmentDefinition
-metadata: {name: storage-net}
-spec:
-  config: '{"cniVersion": "1.0.0", "name": "storage-net", "type": "bridge", "bridge": "br-storage", "ipam": {"type": "host-local", "subnet": "192.168.50.0/24", "rangeStart": "192.168.50.10", "rangeEnd": "192.168.50.50"}}'
-Y
+  kapply manifests/01-storage-net.yaml
   run k get network-attachment-definitions
 }
 step_4(){ title "Two pods ask for it with an annotation, on the same node"
-  for p in p1 p2; do k apply -f - >/dev/null <<Y
-apiVersion: v1
-kind: Pod
-metadata: {name: $p, annotations: {k8s.v1.cni.cncf.io/networks: storage-net}}
-spec:
-  nodeName: ckne-worker
-  containers: [{name: c, image: "busybox:1.36.1", command: ["sleep", "3600"]}]
-Y
-  done
+  kapply manifests/02-p1.yaml >/dev/null; kapply manifests/03-p2.yaml >/dev/null
   k wait --for=condition=Ready pod/p1 pod/p2 --timeout=120s >/dev/null
   run k exec p1 -- ip addr
   run k get pod p1 -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}'; echo

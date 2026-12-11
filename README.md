@@ -19,6 +19,10 @@ bash lab.sh down      # delete the cluster
 
 The fourth is by hand: each lab's README has a **Walkthrough: copy, paste, compare** section. Every step has a short explanation, the commands as plain `kubectl` and `docker` lines to copy and paste, our real output to compare with yours, and what to look for. It starts with creating the cluster and ends with `bash lab.sh check`.
 
+## Code as files
+
+Every manifest a lab applies is a file in that lab's folder: `manifests/NN-<name>.yaml`, numbered in the order the lab uses them. Other files a step uses (Helm values, Corefile blocks, router configs) are in `files/`. Each lab README has a **Files** table: which step uses which file. `lab.sh` applies these same files, so what you read is what runs. A `${NAME}` in a file is a value only known at run time (an IP address, a pod CIDR); `lab.sh` fills it in and prints the result. `bash lib/check_files.sh` checks that every lab keeps to this; `run-all.sh` runs it first.
+
 ## Labs
 
 | Module | Lab |
@@ -40,11 +44,13 @@ The fourth is by hand: each lab's README has a **Walkthrough: copy, paste, compa
 | Module 3: Advanced traffic management | [Lab 3.2: Egress gateway for cluster exit traffic](labs/m03/3.2-egress-gateway/) |
 | Module 3: Advanced traffic management | [Lab 3.3: Cross-cluster service discovery and load balancing (two clusters)](labs/m03/3.3-clustermesh/) |
 | Module 3: Advanced traffic management | [Lab 3.4: Optimising LLM traffic: Gateway API Inference Extension](labs/m03/3.4-inference-gateway/) |
+| Module 3: Advanced traffic management | [Lab 3.5: HTTP traffic shaping: canary weights, header matches, redirects and rewrites](labs/m03/3.5-http-traffic-shaping/) |
 | Module 4: Network security and policy | [Lab 4.1: NetworkPolicy: how selectors and rules combine](labs/m04/4.1-networkpolicy/) |
 | Module 4: Network security and policy | [Lab 4.2: Default deny, egress and DNS: locking a namespace down](labs/m04/4.2-default-deny/) |
 | Module 4: Network security and policy | [Lab 4.3: Node and pod encryption: WireGuard, proven with tcpdump](labs/m04/4.3-wireguard/) |
 | Module 4: Network security and policy | [Lab 4.4: TLS certificates for Gateway API with cert-manager](labs/m04/4.4-cert-manager-tls/) |
 | Module 4: Network security and policy | [Lab 4.5: Pod-level authentication and authorisation: Istio ambient mTLS + AuthorizationPolicy](labs/m04/4.5-istio-ambient-authz/) |
+| Module 4: Network security and policy | [Lab 4.6: Cilium L7 and deny policies: HTTP rules and explicit deny](labs/m04/4.6-cilium-l7-deny/) |
 | Module 5: Observability | [Lab 5.1: Network health from metrics: Hubble and Prometheus](labs/m05/5.1-hubble-metrics/) |
 | Module 5: Observability | [Lab 5.2: End-to-end performance with tracing](labs/m05/5.2-tracing/) |
 | Module 5: Observability | [Lab 5.3: Auditing traffic with logs: flow logs and policy audit mode](labs/m05/5.3-flow-logs-audit/) |

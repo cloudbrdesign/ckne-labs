@@ -1,0 +1,9 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-ext, namespace: locked}
+spec:
+  podSelector: {matchLabels: {app: app}}
+  policyTypes: [Egress]
+  egress:
+  - to: [{ipBlock: {cidr: ${EXT_IP}/32}}]
+    ports: [{protocol: TCP, port: 8080}]

@@ -33,9 +33,21 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - hubble observe shows the intruder's dropped flows
 - the client's GET /echo still gets through (200)
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Cluster (Helm values used when the lab creates its cluster) | [`files/cilium-values.yaml`](files/cilium-values.yaml) |  |
+| Setup | [`manifests/01-server.yaml`](manifests/01-server.yaml) |  |
+| 3. Turn on L7 visibility: DNS and HTTP metrics come from Cilium's proxies | [`manifests/02-l7-visibility.yaml`](manifests/02-l7-visibility.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (218 s for `bash lab.sh run`).
+20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (218 s for `bash lab.sh run`). On 11 December 2026 it passed again on Ubuntu 24.04 (234 s, job 172), after a quiet wait for the first metrics was added to step 5.
 
 ## Walkthrough: copy, paste, compare
 

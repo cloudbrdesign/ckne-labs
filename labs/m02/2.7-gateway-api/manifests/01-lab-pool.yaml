@@ -1,0 +1,4 @@
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata: {name: lab-pool}
+spec: {blocks: [{start: "${PRE}.255.200", stop: "${PRE}.255.220"}]}

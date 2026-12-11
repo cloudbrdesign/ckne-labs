@@ -17,7 +17,7 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 400 s and the whole run 524 s.
+20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 400 s and the whole run 524 s. Again on 11 December 2026 on a fresh box (job 169): 0/15, then 15/15 (build 296 s, whole run 403 s).
 
 ## Tasks at a glance
 
@@ -38,6 +38,27 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 | 13 | Network security and policy | pay in the ambient mesh; only checkout may call payments | 4.5 |
 | 14 | Observability | Who keeps being dropped on the way to vault/secrets? | 5.3 |
 | 15 | Observability | Hubble exporter: only DROPPED flows, to /var/run/cilium/hubble/drops.log | 5.3 |
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand. Task rows are our reference solutions: open them only after you have tried the task.
+
+| Task | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-exam-base.yaml`](manifests/01-exam-base.yaml) | `${PRE}` |
+| Setup | [`manifests/02-default-deny-egress.yaml`](manifests/02-default-deny-egress.yaml) |  |
+| Setup | [`manifests/03-secrets-readers.yaml`](manifests/03-secrets-readers.yaml) |  |
+| Task 5: legacy.corp.internal resolves to 10.10.10.10 for every pod | [`files/legacy-hosts.Corefile`](files/legacy-hosts.Corefile) |  |
+| Task 6: HTTPRoute shop: /api to api, everything else to web | [`manifests/04-httproute-shop.yaml`](manifests/04-httproute-shop.yaml) |  |
+| Task 7: Canary: 80% web, 20% web-v2 on canary.ckne.test | [`manifests/05-httproute-canary.yaml`](manifests/05-httproute-canary.yaml) |  |
+| Task 8: LoadBalancer Service shop/edge gets an address from edge-pool | [`manifests/06-edge-pool.yaml`](manifests/06-edge-pool.yaml) | `${PRE}` |
+| Task 9: shop/batch reaches ckne-ext through ckne-worker, with ckne-worker's address | [`manifests/07-batch-egress.yaml`](manifests/07-batch-egress.yaml) | `${EGRESS_IP}`, `${EXT_IP}` |
+| Task 10: Only frontend may reach bank/ledger on 8080 | [`manifests/08-ledger-ingress.yaml`](manifests/08-ledger-ingress.yaml) |  |
+| Task 11: locked/app can resolve names again, and nothing else | [`manifests/09-allow-dns.yaml`](manifests/09-allow-dns.yaml) |  |
+| Task 12: HTTPS for shop.ckne.test on shop-gw, with a certificate from ckne-ca | [`manifests/10-shop-tls.yaml`](manifests/10-shop-tls.yaml) |  |
+| Task 13: pay in the ambient mesh; only checkout may call payments | [`manifests/11-payments-authz.yaml`](manifests/11-payments-authz.yaml) |  |
+<!-- files:end -->
 
 ## Solutions (spoilers)
 

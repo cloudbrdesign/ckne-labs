@@ -6,21 +6,15 @@ source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 NETSHOOT=nicolaka/netshoot:v0.13
 HOST=shop.ckne.test
-applyy(){ local y; y=$(cat); printf '%s$ kubectl apply -f %s%s\n' "$Y" "$1" "$N"; printf '%s\n' "$y" | sed 's/^/    /'; printf '%s\n' "$y" | k apply -f - >/dev/null; }
 lab_setup(){
   note "installing cert-manager $CERT_MANAGER_VERSION with Gateway API support ..."
-  helm repo add jetstack https://charts.jetstack.io >/dev/null 2>&1; helm repo update jetstack >/dev/null
+  helm_repo jetstack https://charts.jetstack.io
   helm --kube-context "$CTX" upgrade --install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
     --version "$CERT_MANAGER_VERSION" --set crds.enabled=true --set config.gatewayAPI.enabled=true --wait >/dev/null || echo "cert-manager install failed"
   k create deployment echo --image=$AGNHOST -- /agnhost netexec --http-port=8080 >/dev/null
   k expose deployment echo --port=80 --target-port=8080 >/dev/null
-  local pre; pre=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: lab-pool}
-spec: {blocks: [{start: "$pre.255.200", stop: "$pre.255.220"}]}
-Y
+  local PRE; PRE=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
+  kapply manifests/01-lab-pool.yaml >/dev/null
   k run client --image=$NETSHOOT -- sleep 36000 >/dev/null
   k rollout status deploy/echo --timeout=120s >/dev/null
   k wait --for=condition=Ready pod/client --timeout=180s >/dev/null
@@ -28,57 +22,13 @@ Y
 gw(){ k get gateway web -o jsonpath='{.status.addresses[0].value}'; }
 serial(){ k get secret shop-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -serial 2>/dev/null || k exec -i client -- sh -c 'base64 -d | openssl x509 -noout -serial' < <(k get secret shop-tls -o jsonpath='{.data.tls\.crt}'); }
 step_1(){ title "A private CA in cert-manager: a self-signed root, then an Issuer that signs with it"
-  applyy ca.yaml <<'Y'
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata: {name: selfsigned}
-spec: {selfSigned: {}}
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata: {name: lab-ca}
-spec:
-  isCA: true
-  commonName: CKNE Lab CA
-  secretName: lab-ca
-  privateKey: {algorithm: ECDSA, size: 256}
-  issuerRef: {name: selfsigned, kind: Issuer}
----
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata: {name: ca-issuer}
-spec: {ca: {secretName: lab-ca}}
-Y
+  applyy manifests/02-ca.yaml
   k wait --for=condition=Ready certificate/lab-ca --timeout=120s >/dev/null
   k wait --for=condition=Ready issuer/ca-issuer --timeout=120s >/dev/null
   run k get issuers,certificates
 }
 step_2(){ title "A Gateway with an HTTPS listener and one annotation; cert-manager does the rest"
-  applyy gateway.yaml <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: web
-  annotations: {cert-manager.io/issuer: ca-issuer}
-spec:
-  gatewayClassName: cilium
-  listeners:
-  - name: https
-    hostname: $HOST
-    port: 443
-    protocol: HTTPS
-    tls:
-      mode: Terminate
-      certificateRefs: [{name: shop-tls}]
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: echo}
-spec:
-  parentRefs: [{name: web}]
-  hostnames: [$HOST]
-  rules: [{backendRefs: [{name: echo, port: 80}]}]
-Y
+  applyy manifests/03-gateway.yaml
   local i; for i in $(seq 1 60); do k get certificate shop-tls >/dev/null 2>&1 && break; sleep 2; done
   k wait --for=condition=Ready certificate/shop-tls --timeout=180s >/dev/null
   k wait --for=condition=Programmed gateway/web --timeout=180s >/dev/null

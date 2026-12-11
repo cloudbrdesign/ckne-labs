@@ -1,0 +1,26 @@
+apiVersion: cilium.io/v2
+kind: CiliumBGPClusterConfig
+metadata: {name: lab-bgp}
+spec:
+  nodeSelector: {matchLabels: {kubernetes.io/os: linux}}
+  bgpInstances:
+  - name: instance-65000
+    localASN: 65000
+    peers:
+    - {name: frr, peerASN: 65001, peerAddress: "${FRR_IP}", peerConfigRef: {name: frr-peer}}
+---
+apiVersion: cilium.io/v2
+kind: CiliumBGPPeerConfig
+metadata: {name: frr-peer}
+spec:
+  families:
+  - {afi: ipv4, safi: unicast, advertisements: {matchLabels: {advertise: bgp}}}
+---
+apiVersion: cilium.io/v2
+kind: CiliumBGPAdvertisement
+metadata: {name: lb-ips, labels: {advertise: bgp}}
+spec:
+  advertisements:
+  - advertisementType: Service
+    service: {addresses: [LoadBalancerIP]}
+    selector: {matchLabels: {exposure: bgp}}

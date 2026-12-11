@@ -17,7 +17,7 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 145): before any solution 0/15; after our solutions 15/15. The build took 395 s and the whole run 527 s.
+20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 145): before any solution 0/15; after our solutions 15/15. The build took 395 s and the whole run 527 s. Again on 11 December 2026 on a fresh box (job 169): 0/15, then 15/15 (build 613 s, whole run 724 s).
 
 ## Tasks at a glance
 
@@ -38,6 +38,26 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 | 13 | Network security and policy | A 30-day certificate for api.ckne.test | 4.4 |
 | 14 | Observability | The name ops/bot keeps failing to resolve | lab 5.1 |
 | 15 | Observability | Hubble metrics for DNS, drops and HTTP | 5.1 |
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand. Task rows are our reference solutions: open them only after you have tried the task.
+
+| Task | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-exam-base.yaml`](manifests/01-exam-base.yaml) | `${PRE}` |
+| Setup | [`manifests/02-dns-visibility.yaml`](manifests/02-dns-visibility.yaml) |  |
+| Task 5: A pod with its own DNS settings | [`manifests/03-resolver.yaml`](manifests/03-resolver.yaml) |  |
+| Task 6: Redirect http://secure.ckne.test to HTTPS | [`manifests/04-secure-redirect.yaml`](manifests/04-secure-redirect.yaml) |  |
+| Task 7: A response header from the Gateway | [`manifests/05-info.yaml`](manifests/05-info.yaml) |  |
+| Task 8: A waypoint for namespace mesh | [`manifests/06-waypoint.yaml`](manifests/06-waypoint.yaml) |  |
+| Task 9: In the mesh: x-user: tester goes to echo-v2 | [`manifests/07-echo-testers.yaml`](manifests/07-echo-testers.yaml) |  |
+| Task 10: bank accepts traffic only from its own namespace | [`manifests/08-same-ns-only.yaml`](manifests/08-same-ns-only.yaml) |  |
+| Task 11: In the mesh: echo accepts only GET | [`manifests/09-echo-get-only.yaml`](manifests/09-echo-get-only.yaml) |  |
+| Task 12: Block attacker inside bank, whatever else allows it | [`manifests/10-deny-attacker.yaml`](manifests/10-deny-attacker.yaml) |  |
+| Task 13: A 30-day certificate for api.ckne.test | [`manifests/11-api-cert.yaml`](manifests/11-api-cert.yaml) |  |
+<!-- files:end -->
 
 ## Solutions (spoilers)
 

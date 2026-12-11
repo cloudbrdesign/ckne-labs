@@ -4,31 +4,7 @@ LAB_ID=2.5; LAB_TITLE="Lab 2.5: Endpoint availability: readiness and EndpointSli
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 lab_setup(){
   # 3 small web servers (busybox httpd) that answer with their pod name. A pod is Ready only once /tmp/ready exists.
-  k apply -f - >/dev/null <<'Y'
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: web}
-spec:
-  replicas: 3
-  selector: {matchLabels: {app: web}}
-  template:
-    metadata: {labels: {app: web}}
-    spec:
-      terminationGracePeriodSeconds: 60
-      containers:
-      - name: httpd
-        image: busybox:1.36.1
-        command: ["sh", "-c", "mkdir -p /www && hostname > /www/index.html && exec httpd -f -p 8080 -h /www"]
-        readinessProbe: {exec: {command: ["cat", "/tmp/ready"]}, periodSeconds: 2}
-        lifecycle: {preStop: {exec: {command: ["sleep", "45"]}}}
----
-apiVersion: v1
-kind: Service
-metadata: {name: web}
-spec:
-  selector: {app: web}
-  ports: [{port: 80, targetPort: 8080}]
-Y
+  kapply manifests/01-web.yaml >/dev/null
   k run client --image=busybox:1.36.1 -- sleep 3600 >/dev/null
   k wait --for=condition=Ready pod/client --timeout=120s >/dev/null
   k wait --for=jsonpath='{.status.phase}'=Running pod -l app=web --timeout=120s >/dev/null

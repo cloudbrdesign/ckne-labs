@@ -1,0 +1,9 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: api-cert, namespace: certs}
+spec:
+  secretName: api-cert
+  dnsNames: [api.ckne.test]
+  duration: 720h
+  renewBefore: 240h
+  issuerRef: {name: ckne-selfsigned, kind: ClusterIssuer}

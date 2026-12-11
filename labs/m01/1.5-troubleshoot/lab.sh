@@ -7,15 +7,7 @@ lab_setup(){
   k -n shop create deployment api --image=registry.k8s.io/e2e-test-images/agnhost:2.52 -- /agnhost netexec --http-port=8080 >/dev/null
   k -n shop expose deploy api --port=80 --target-port=8080 >/dev/null
   # break 1: the client pod points at a DNS server that doesn't exist
-  k -n shop apply -f - >/dev/null <<Y
-apiVersion: v1
-kind: Pod
-metadata: {name: client}
-spec:
-  dnsPolicy: None
-  dnsConfig: {nameservers: ["10.96.0.53"], searches: ["shop.svc.cluster.local", "svc.cluster.local", "cluster.local"], options: [{name: ndots, value: "5"}]}
-  containers: [{name: c, image: "busybox:1.36.1", command: ["sleep", "3600"]}]
-Y
+  kapply manifests/01-client.yaml -n shop >/dev/null
   # break 2: the Service selects a label no pod has
   k -n shop patch svc api -p '{"spec":{"selector":{"app":"api-v2"}}}' >/dev/null
   k -n shop rollout status deploy/api --timeout=120s >/dev/null; k -n shop wait --for=condition=Ready pod/client --timeout=120s >/dev/null

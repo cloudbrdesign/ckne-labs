@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: corp-dns}
+data:
+  Corefile: |
+    corp.example:53 {
+        hosts {
+            10.10.10.42 app.corp.example
+        }
+        log
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: corp-dns}
+spec:
+  selector: {matchLabels: {app: corp-dns}}
+  template:
+    metadata: {labels: {app: corp-dns}}
+    spec:
+      containers:
+      - name: coredns
+        image: ${COREDNS_IMAGE}
+        args: ["-conf", "/etc/coredns/Corefile"]
+        volumeMounts: [{name: cfg, mountPath: /etc/coredns}]
+      volumes: [{name: cfg, configMap: {name: corp-dns}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: corp-dns}
+spec:
+  selector: {app: corp-dns}
+  ports: [{name: dns, port: 53, protocol: UDP}, {name: dns-tcp, port: 53, protocol: TCP}]

@@ -30,6 +30,18 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - pod p1 has a second interface net1 in 192.168.50.0/24
 - p1 reaches p2 over net1
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 3. Define a second network: a NetworkAttachmentDefinition (bridge + host-local, 192.168.50.0/24) | [`manifests/01-storage-net.yaml`](manifests/01-storage-net.yaml) |  |
+| 4. Two pods ask for it with an annotation, on the same node | [`manifests/02-p1.yaml`](manifests/02-p1.yaml) |  |
+| 4. Two pods ask for it with an annotation, on the same node | [`manifests/03-p2.yaml`](manifests/03-p2.yaml) |  |
+<!-- files:end -->
+
 ## Tested
 
 18 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (180 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (155 s).

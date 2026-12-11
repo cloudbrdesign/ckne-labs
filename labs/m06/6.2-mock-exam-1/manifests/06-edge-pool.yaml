@@ -1,0 +1,6 @@
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata: {name: edge-pool}
+spec:
+  blocks: [{start: "${PRE}.255.240", stop: "${PRE}.255.250"}]
+  serviceSelector: {matchLabels: {pool: edge}}

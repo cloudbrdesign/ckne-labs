@@ -31,9 +31,22 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - locked/app reaches the allowed outside server
 - locked/app cannot reach any other outside server
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 2. Default deny: one policy selects every pod in the namespace, both directions | [`manifests/01-default-deny.yaml`](manifests/01-default-deny.yaml) |  |
+| 3. Allow DNS: egress to CoreDNS on port 53, UDP and TCP | [`manifests/02-allow-dns.yaml`](manifests/02-allow-dns.yaml) |  |
+| 4. Allow the app to call web in namespace shop, on port 8080 only | [`manifests/03-allow-web.yaml`](manifests/03-allow-web.yaml) |  |
+| 5. Allow one outside address with ipBlock; everything else outside stays blocked | [`manifests/04-allow-ext.yaml`](manifests/04-allow-ext.yaml) | `${EXT_IP}` |
+<!-- files:end -->
+
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (224 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (198 s).
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (224 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (198 s). For the classroom edition the first check now really tests what its name says (an empty podSelector, and both Ingress and Egress in policyTypes; before, it only looked for Egress); on 11 December 2026 the lab passed again on Ubuntu 24.04 (216 s, job 163).
 
 ## Walkthrough: copy, paste, compare
 

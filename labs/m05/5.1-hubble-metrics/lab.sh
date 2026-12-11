@@ -5,29 +5,10 @@ source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 MON_URL="https://raw.githubusercontent.com/cilium/cilium/v${CILIUM_VERSION}/examples/kubernetes/addons/prometheus/monitoring-example.yaml"
 # This lab's Cilium: agent and operator metrics on, plus a set of Hubble metrics (what the docs' example enables)
-VALS=$(mktemp); cat > "$VALS" <<V
-prometheus: {enabled: true}
-operator: {prometheus: {enabled: true}}
-hubble:
-  enabled: true
-  relay: {enabled: true}
-  metrics:
-    enabled: [dns, drop, tcp, flow, port-distribution, icmp, "httpV2:labelsContext=source_workload,destination_workload"]
-V
+VALS=$(mktemp); render files/cilium-values.yaml > "$VALS"
 CILIUM_EXTRA="-f $VALS"
 lab_setup(){
-  k apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: server}
-spec:
-  selector: {matchLabels: {app: server}}
-  template:
-    metadata: {labels: {app: server}}
-    spec:
-      nodeName: ckne-worker2
-      containers: [{name: server, image: $AGNHOST, args: [netexec, --http-port=8080]}]
-Y
+  kapply manifests/01-server.yaml >/dev/null
   k expose deployment server --port=8080 >/dev/null
   k run client --image=busybox:1.36.1 --labels=app=client --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 36000 >/dev/null
   k run intruder --image=busybox:1.36.1 --labels=app=intruder --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 36000 >/dev/null
@@ -64,27 +45,7 @@ step_2(){ title "Prometheus: pull every source every 10 seconds and keep the his
 }
 step_3(){ title "Turn on L7 visibility: DNS and HTTP metrics come from Cilium's proxies"
   note "Hubble only sees DNS names and HTTP status codes for traffic that passes a DNS or HTTP rule."
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: client-egress}
-spec:
-  endpointSelector: {matchLabels: {app: client}}
-  egress:
-  - toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}}]
-    toPorts: [{ports: [{port: "53", protocol: ANY}], rules: {dns: [{matchPattern: "*"}]}}]
-  - toEndpoints: [{matchLabels: {app: server}}]
-    toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: server-ingress}
-spec:
-  endpointSelector: {matchLabels: {app: server}}
-  ingress:
-  - fromEndpoints: [{matchLabels: {app: client}}]
-    toPorts: [{ports: [{port: "8080", protocol: TCP}], rules: {http: [{method: GET, path: "/echo.*"}]}}]
-Y
+  kapply manifests/02-l7-visibility.yaml >/dev/null
   run k get cnp
   note "client-egress: DNS (seen by the DNS proxy) and port 8080 to server. server-ingress: only the client, only GET on /echo (the path is a regular expression that must match the whole path, query included, so /echo.*; seen by Envoy)."
   sleep 5
@@ -103,6 +64,9 @@ step_4(){ title "Make traffic: healthy, refused by L7, wrong names, and an intru
   note "waiting 30 s for Prometheus to scrape the new counts ..."; sleep 30
 }
 step_5(){ title "Read the health of the network from Prometheus"
+  # rate() needs the counter to rise between two scrapes; if the series was born with its full count, add a request and wait (silent)
+  local i; for i in $(seq 1 12); do has 'sum(rate(hubble_http_requests_total{status="200"}[2m])) > 0' && break
+    k exec client -- wget -qO- -T 3 "http://server:8080/echo?msg=again$i" >/dev/null 2>&1; sleep 5; done
   prom 'sum by (verdict) (hubble_flows_processed_total)'
   prom 'sum by (reason) (hubble_drop_total)'
   prom 'sum by (rcode) (hubble_dns_responses_total)'

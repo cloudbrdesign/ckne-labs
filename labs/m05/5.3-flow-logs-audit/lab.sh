@@ -5,29 +5,11 @@ source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.52
 LOGF=/var/run/cilium/hubble/events.log
 # This lab's Cilium: the Hubble exporter writes every flow (except kube-system's) as one JSON line to a file on each node
-VALS=$(mktemp); cat > "$VALS" <<V
-hubble:
-  export:
-    static:
-      enabled: true
-      filePath: $LOGF
-      denyList: ['{"source_pod":["kube-system/"]}', '{"destination_pod":["kube-system/"]}']
-V
+VALS=$(mktemp); render files/cilium-values.yaml > "$VALS"
 CILIUM_EXTRA="-f $VALS"
 lab_setup(){
   k create namespace shop >/dev/null
-  k -n shop apply -f - >/dev/null <<Y
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: api}
-spec:
-  selector: {matchLabels: {app: api}}
-  template:
-    metadata: {labels: {app: api}}
-    spec:
-      nodeName: ckne-worker2
-      containers: [{name: api, image: $AGNHOST, args: [netexec, --http-port=8080]}]
-Y
+  kapply manifests/01-api.yaml -n shop >/dev/null
   k -n shop expose deployment api --port=8080 >/dev/null
   local p; for p in web batch intruder; do
     k -n shop run $p --image=busybox:1.36.1 --labels=app=$p --overrides='{"spec":{"nodeName":"ckne-worker"}}' -- sleep 36000 >/dev/null; done
@@ -55,16 +37,7 @@ step_1(){ title "Flow logs: every flow, written as JSON lines to a file on each 
 }
 step_2(){ title "Policy audit mode: apply a policy, but only log what it would drop"
   printf '%s$ kubectl -n kube-system exec %s -c cilium-agent -- cilium-dbg endpoint config %s PolicyAuditMode=Enabled%s\n' "$Y" "$(CP)" "$(EP)" "$N"; audit Enabled
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: api-allow-web, namespace: shop}
-spec:
-  endpointSelector: {matchLabels: {app: api}}
-  ingress:
-  - fromEndpoints: [{matchLabels: {app: web}}]
-    toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
-Y
+  kapply manifests/02-api-allow-web.yaml >/dev/null
   run k -n shop get cnp
   local i t0=$(date +%s); for i in $(seq 1 30); do calls >/dev/null; sleep 2; [ -n "$(flows AUDIT 1)" ] && break; done
   note "The lab re-tested quietly until the new policy was in place (AUDIT lines appeared): $(( $(date +%s) - t0 )) s."
@@ -75,16 +48,7 @@ Y
 }
 step_3(){ title "Read the audit: batch is a real client the policy forgot"
   note "Our story: batch is the nightly report job, it must keep working; intruder must not."
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: api-allow-web, namespace: shop}
-spec:
-  endpointSelector: {matchLabels: {app: api}}
-  ingress:
-  - fromEndpoints: [{matchLabels: {app: web}}, {matchLabels: {app: batch}}]
-    toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
-Y
+  kapply manifests/03-api-allow-web.yaml >/dev/null
   printf '%s$ kubectl apply -f api-allow-web.yaml   # fromEndpoints: app=web, app=batch%s\n' "$Y" "$N"
   sleep 3; calls >/dev/null; sleep 3
   printf '%s$ flows%s\n' "$Y" "$N"; flows . 4

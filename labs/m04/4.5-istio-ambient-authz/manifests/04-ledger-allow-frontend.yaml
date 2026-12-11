@@ -1,0 +1,11 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ledger-allow-frontend, namespace: bank}
+spec:
+  selector: {matchLabels: {app: ledger}}
+  action: ALLOW
+  rules:
+  - from:
+    - source: {principals: [cluster.local/ns/bank/sa/frontend]}
+    to:
+    - operation: {methods: [GET]}

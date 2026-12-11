@@ -6,7 +6,7 @@
 #   bash lab.sh run     build, apply every reference solution, then grade (what our walkthrough video replays)
 LAB_ID=6.4; LAB_TITLE="Mock exam 3"; CLUSTER_PROFILE=full
 source "$(cd "$(dirname "$0")/../../.." && pwd)/lib/lab.sh"
-DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"
+DIR="$(cd "$(dirname "$0")" && pwd)"; ANS="$DIR/answers"; mkdir -p "$ANS"
 AG=registry.k8s.io/e2e-test-images/agnhost:2.52
 NS_IMG=nicolaka/netshoot:v0.13
 BAD=ledger-db.corp.invalid
@@ -17,31 +17,14 @@ pre(){ docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}
 lab_setup(){
   mkdir -p "$ANS"; rm -f "$ANS"/*.txt
   docker pull -q $AG >/dev/null; docker pull -q $NS_IMG >/dev/null
-  local p; p=$(pre)
+  local PRE; PRE=$(pre)
   for n in net shop mesh bank ops certs; do k create namespace $n >/dev/null; done
   podx net probe probe $NS_IMG                                                       # tasks 1-2
   # shop: cart (Service points at the wrong port), web, a Gateway, a client
   deploy shop cart; k -n shop create service clusterip cart --tcp=80:9090 >/dev/null  # task 3: the pods listen on 8080
   deploy shop web; k -n shop expose deployment web --port=80 --target-port=8080 >/dev/null
   podx shop client client $NS_IMG
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: mock-pool}
-spec: {blocks: [{start: "$p.255.200", stop: "$p.255.220"}]}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: shop-gw, namespace: shop}
-spec:
-  gatewayClassName: cilium
-  listeners: [{name: http, port: 80, protocol: HTTP}]
----
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata: {name: ckne-selfsigned}
-spec: {selfSigned: {}}
-Y
+  kapply manifests/01-exam-base.yaml >/dev/null
   # mesh: in the ambient mesh, no waypoint yet (tasks 8, 9, 11)
   k label namespace mesh istio.io/dataplane-mode=ambient >/dev/null
   deploy mesh echo ckne-worker2; deploy mesh echo-v2 ckne-worker2
@@ -51,16 +34,7 @@ Y
   deploy bank web; k -n bank expose deployment web --port=80 --target-port=8080 >/dev/null
   podx bank frontend frontend; podx bank attacker attacker
   # ops: DNS visibility for every pod, and a bot that keeps asking for a name that doesn't exist (task 14)
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: dns-visibility, namespace: ops}
-spec:
-  endpointSelector: {}
-  egress:
-  - toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}}]
-    toPorts: [{ports: [{port: "53", protocol: ANY}], rules: {dns: [{matchPattern: "*"}]}}]
-Y
+  kapply manifests/02-dns-visibility.yaml >/dev/null
   k -n ops run bot --image=busybox:1.36.1 --labels=app=bot -- sh -c "while true; do nslookup $BAD. >/dev/null 2>&1; nslookup kubernetes.default.svc.cluster.local. >/dev/null 2>&1; sleep 3; done" >/dev/null
   note "waiting for the exam workloads ..."
   local n; for n in shop mesh bank; do k -n $n rollout status deploy --timeout=300s >/dev/null 2>&1 || k -n $n get pods; done
@@ -93,136 +67,58 @@ step_4(){ title "Task 4 · Sticky sessions on shop/web"
   runp "kubectl -n shop scale deploy web --replicas=3 >/dev/null; kubectl -n shop rollout status deploy web >/dev/null; for i in 1 2 3 4 5 6; do kubectl -n shop exec client -- curl -s -m 3 http://web/hostname; echo; done | sort | uniq -c"
 }
 step_5(){ title "Task 5 · A pod with its own DNS settings"
-  k apply -f - >/dev/null <<Y
-apiVersion: v1
-kind: Pod
-metadata: {name: resolver, namespace: net}
-spec:
-  dnsConfig:
-    searches: [corp.internal]
-    options: [{name: ndots, value: "2"}]
-  containers: [{name: c, image: busybox:1.36.1, command: [sleep, "36000"]}]
-Y
+  kapply manifests/03-resolver.yaml >/dev/null
   printf '%s$ kubectl apply -f resolver.yaml   %s# dnsConfig: searches [corp.internal]; options ndots "2"\n' "$Y" "$N"
   k -n net wait --for=condition=Ready pod/resolver --timeout=120s >/dev/null
   runp "kubectl -n net exec resolver -- cat /etc/resolv.conf"
 }
 step_6(){ title "Task 6 · Redirect http://secure.ckne.test to HTTPS"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: secure-redirect, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [secure.ckne.test]
-  rules:
-  - filters: [{type: RequestRedirect, requestRedirect: {scheme: https, statusCode: 301}}]
-Y
+  kapply manifests/04-secure-redirect.yaml >/dev/null
   printf '%s$ kubectl apply -f secure-redirect.yaml   %s# RequestRedirect: scheme https, statusCode 301\n' "$Y" "$N"
   sleep 4
   runp "kubectl -n shop exec client -- curl -s -o /dev/null -m 3 -w '%{http_code} %{redirect_url}\\n' -H 'Host: secure.ckne.test' http://$(gwip)/cart"
 }
 step_7(){ title "Task 7 · A response header from the Gateway"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: info, namespace: shop}
-spec:
-  parentRefs: [{name: shop-gw}]
-  hostnames: [info.ckne.test]
-  rules:
-  - filters: [{type: ResponseHeaderModifier, responseHeaderModifier: {add: [{name: X-Served-By, value: ckne}]}}]
-    backendRefs: [{name: web, port: 80}]
-Y
+  kapply manifests/05-info.yaml >/dev/null
   printf '%s$ kubectl apply -f info.yaml   %s# ResponseHeaderModifier: add X-Served-By: ckne\n' "$Y" "$N"
   sleep 4
   runp "kubectl -n shop exec client -- curl -s -m 3 -D - -o /dev/null -H 'Host: info.ckne.test' http://$(gwip)/hostname | grep -i -e '^HTTP' -e '^x-served-by'"
 }
 step_8(){ title "Task 8 · A waypoint for namespace mesh"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: waypoint, namespace: mesh, labels: {istio.io/waypoint-for: service}}
-spec:
-  gatewayClassName: istio-waypoint
-  listeners: [{name: mesh, port: 15008, protocol: HBONE}]
-Y
+  kapply manifests/06-waypoint.yaml >/dev/null
   printf '%s$ kubectl apply -f waypoint.yaml   %s# gatewayClassName istio-waypoint; listener mesh 15008 HBONE; waypoint-for: service\n' "$Y" "$N"
   run k label namespace mesh istio.io/use-waypoint=waypoint
   local i; for i in $(seq 1 60); do waypoint_ready && break; sleep 3; done
   run k -n mesh get gateway waypoint
 }
 step_9(){ title "Task 9 · In the mesh: x-user: tester goes to echo-v2"
-  k apply -f - >/dev/null <<Y
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata: {name: echo-testers, namespace: mesh}
-spec:
-  parentRefs: [{group: "", kind: Service, name: echo, port: 8080}]
-  rules:
-  - matches: [{headers: [{name: x-user, value: tester}]}]
-    backendRefs: [{name: echo-v2, port: 8080}]
-  - backendRefs: [{name: echo, port: 8080}]
-Y
+  kapply manifests/07-echo-testers.yaml >/dev/null
   printf '%s$ kubectl apply -f echo-testers.yaml   %s# parentRefs: the Service echo (not a Gateway); header x-user: tester -> echo-v2\n' "$Y" "$N"
   local i; for i in $(seq 1 20); do c9_ && break; sleep 3; done
   runp "kubectl -n mesh exec client -- curl -s -m 3 -H 'x-user: tester' http://echo:8080/hostname; echo"
   runp "kubectl -n mesh exec client -- curl -s -m 3 http://echo:8080/hostname; echo"
 }
 step_10(){ title "Task 10 · bank accepts traffic only from its own namespace"
-  k apply -f - >/dev/null <<Y
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: same-ns-only, namespace: bank}
-spec:
-  podSelector: {}
-  policyTypes: [Ingress]
-  ingress: [{from: [{podSelector: {}}]}]
-Y
+  kapply manifests/08-same-ns-only.yaml >/dev/null
   printf '%s$ kubectl apply -f same-ns-only.yaml   %s# podSelector {} ; ingress from podSelector {} (this namespace only)\n' "$Y" "$N"
   sleep 3
   runp "for p in bank/frontend shop/client; do echo \"\$p \$(kubectl -n \${p%/*} exec \${p#*/} -- wget -qO- -T 2 http://web.bank/hostname >/dev/null 2>&1 && echo allowed || echo blocked)\"; done"
 }
 step_11(){ title "Task 11 · In the mesh: echo accepts only GET"
-  k apply -f - >/dev/null <<Y
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: {name: echo-get-only, namespace: mesh}
-spec:
-  targetRefs: [{kind: Service, group: "", name: echo}]
-  action: ALLOW
-  rules: [{to: [{operation: {methods: [GET]}}]}]
-Y
+  kapply manifests/09-echo-get-only.yaml >/dev/null
   printf '%s$ kubectl apply -f echo-get-only.yaml   %s# targetRefs: Service echo (enforced by the waypoint); ALLOW methods [GET]\n' "$Y" "$N"
   local i; for i in $(seq 1 20); do c11 && break; sleep 3; done
   runp "kubectl -n mesh exec client -- curl -s -m 3 -w ' %{http_code}\\n' 'http://echo:8080/echo?msg=hello'"
   runp "kubectl -n mesh exec client -- curl -s -m 3 -X POST -w ' %{http_code}\\n' 'http://echo:8080/echo?msg=hello'"
 }
 step_12(){ title "Task 12 · Block attacker inside bank, whatever else allows it"
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata: {name: deny-attacker, namespace: bank}
-spec:
-  endpointSelector: {matchLabels: {app: web}}
-  ingressDeny: [{fromEndpoints: [{matchLabels: {app: attacker}}]}]
-Y
+  kapply manifests/10-deny-attacker.yaml >/dev/null
   printf '%s$ kubectl apply -f deny-attacker.yaml   %s# endpointSelector app=web; ingressDeny fromEndpoints app=attacker\n' "$Y" "$N"
   sleep 3
   runp "for p in frontend attacker; do echo \"\$p \$(kubectl -n bank exec \$p -- wget -qO- -T 2 http://web/hostname >/dev/null 2>&1 && echo allowed || echo blocked)\"; done"
 }
 step_13(){ title "Task 13 · A 30-day certificate for api.ckne.test"
-  k apply -f - >/dev/null <<Y
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata: {name: api-cert, namespace: certs}
-spec:
-  secretName: api-cert
-  dnsNames: [api.ckne.test]
-  duration: 720h
-  renewBefore: 240h
-  issuerRef: {name: ckne-selfsigned, kind: ClusterIssuer}
-Y
+  kapply manifests/11-api-cert.yaml >/dev/null
   printf '%s$ kubectl apply -f api-cert.yaml   %s# secretName api-cert; dnsNames [api.ckne.test]; duration 720h; renewBefore 240h; ClusterIssuer ckne-selfsigned\n' "$Y" "$N"
   k -n certs wait --for=condition=Ready certificate/api-cert --timeout=120s >/dev/null
   runp "kubectl -n certs get certificate api-cert -o jsonpath='{.status.conditions[0].type}={.status.conditions[0].status}  notBefore={.status.notBefore}  notAfter={.status.notAfter}  renewalTime={.status.renewalTime}{\"\\n\"}'"

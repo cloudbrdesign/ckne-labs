@@ -1,0 +1,7 @@
+prometheus: {enabled: true}
+operator: {prometheus: {enabled: true}}
+hubble:
+  enabled: true
+  relay: {enabled: true}
+  metrics:
+    enabled: [dns, drop, tcp, flow, port-distribution, icmp, "httpV2:labelsContext=source_workload,destination_workload"]

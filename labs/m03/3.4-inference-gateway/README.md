@@ -30,9 +30,21 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - HTTPRoute completions is Accepted and ResolvedRefs
 - a completion through the Gateway returns text
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-lab-pool.yaml`](manifests/01-lab-pool.yaml) | `${PRE}` |
+| Setup | [`manifests/02-model-server.yaml`](manifests/02-model-server.yaml) | `${LLMD_SIM_IMAGE}` |
+| 4. An Istio Gateway and an HTTPRoute whose backend is the InferencePool | [`manifests/03-gateway-and-route.yaml`](manifests/03-gateway-and-route.yaml) | `${POOL}` |
+<!-- files:end -->
+
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (229 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (210 s).
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (229 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (210 s). On 11 December 2026 it passed again on a fresh Ubuntu 24.04 box (job 166), with Istio's charts from its OCI registry.
 
 ## Walkthrough: copy, paste, compare
 
@@ -69,9 +81,9 @@ The Inference Extension CRDs, Istio's control plane with the extension switched 
 
 ```bash
 kubectl apply -f https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/v1.6.2/manifests.yaml
-helm repo add istio https://istio-release.storage.googleapis.com/charts && helm repo update istio
-helm upgrade --install istio-base istio/base -n istio-system --create-namespace --version 1.30.8 --wait
-helm upgrade --install istiod istio/istiod -n istio-system --version 1.30.8 \
+# Istio's charts come from its OCI registry: no 'helm repo add' needed
+helm upgrade --install istio-base oci://gcr.io/istio-release/charts/base -n istio-system --create-namespace --version 1.30.8 --wait
+helm upgrade --install istiod oci://gcr.io/istio-release/charts/istiod -n istio-system --version 1.30.8 \
   --set pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true --set pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true --wait
 PRE=$(docker network inspect kind -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -m1 '\.' | cut -d. -f1-2)
 cat <<EOF | kubectl apply -f -

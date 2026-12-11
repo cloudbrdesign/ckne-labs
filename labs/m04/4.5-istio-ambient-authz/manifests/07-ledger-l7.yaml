@@ -1,0 +1,21 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ledger-get-only, namespace: bank}
+spec:
+  targetRefs: [{kind: Service, group: "", name: ledger}]
+  action: ALLOW
+  rules:
+  - from:
+    - source: {principals: [cluster.local/ns/bank/sa/frontend]}
+    to:
+    - operation: {methods: [GET]}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: ledger-via-waypoint, namespace: bank}
+spec:
+  selector: {matchLabels: {app: ledger}}
+  action: ALLOW
+  rules:
+  - from:
+    - source: {principals: [cluster.local/ns/bank/sa/waypoint]}

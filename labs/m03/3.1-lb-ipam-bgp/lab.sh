@@ -20,19 +20,8 @@ lab_setup(){
 }
 start_frr(){ # a small FRR router outside the cluster: ASN 65001, accepts BGP sessions from any node on kind's network
   local d; d=$(mktemp -d)
-  printf 'zebra=yes\nbgpd=yes\nvtysh_enable=yes\nzebra_options="  -A 127.0.0.1 -s 90000000"\nbgpd_options="   -A 127.0.0.1"\n' > "$d/daemons"
-  : > "$d/vtysh.conf"
-  cat > "$d/frr.conf" <<F
-frr defaults traditional
-hostname ckne-frr
-log stdout
-router bgp 65001
- no bgp ebgp-requires-policy
- neighbor CILIUM peer-group
- neighbor CILIUM remote-as 65000
- bgp listen range $(subnet) peer-group CILIUM
-!
-F
+  cp "$LAB_DIR/files/frr/daemons" "$LAB_DIR/files/frr/vtysh.conf" "$d/"
+  local SUBNET; SUBNET=$(subnet); render files/frr/frr.conf > "$d/frr.conf"   # bgp listen range: kind's Docker subnet
   docker create --name "$FRR" --network kind --privileged "$FRR_IMAGE" >/dev/null
   docker cp "$d/." "$FRR:/etc/frr/" >/dev/null; docker start "$FRR" >/dev/null; rm -rf "$d"
 }
@@ -43,14 +32,9 @@ step_1(){ title "A LoadBalancer Service on a cluster with no cloud: nobody hands
   note "EXTERNAL-IP stays <pending>: Kubernetes asks for a load balancer but ships none."
 }
 step_2(){ title "LB IPAM: give Cilium a pool of addresses to hand out"
-  local p; p=$(pre)
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumLoadBalancerIPPool
-metadata: {name: lab-pool}
-spec: {blocks: [{start: "$p.255.200", stop: "$p.255.220"}]}
-Y
-  printf '%s$ kubectl apply -f pool.yaml   %s# blocks: %s.255.200 - %s.255.220 (on kind'"'"'s Docker network)\n' "$Y" "$N" "$p" "$p"
+  local PRE; PRE=$(pre)
+  kapply manifests/01-pool.yaml >/dev/null
+  printf '%s$ kubectl apply -f pool.yaml   %s# blocks: %s.255.200 - %s.255.220 (on kind'"'"'s Docker network)\n' "$Y" "$N" "$PRE" "$PRE"
   local i; for i in $(seq 1 30); do [ -n "$(lbip web-l2)" ] && break; sleep 2; done
   run k get ippools
   run k get svc web-l2
@@ -63,15 +47,7 @@ step_3(){ title "An address is not a route: from outside the cluster, nobody ans
   note "No MAC address for $ip: no node answers ARP for it."
 }
 step_4(){ title "L2 announcements: one node answers ARP for the address"
-  k apply -f - >/dev/null <<'Y'
-apiVersion: cilium.io/v2alpha1
-kind: CiliumL2AnnouncementPolicy
-metadata: {name: l2-lab}
-spec:
-  serviceSelector: {matchLabels: {exposure: l2}}
-  interfaces: ["^eth0$"]
-  loadBalancerIPs: true
-Y
+  kapply manifests/02-l2-policy.yaml >/dev/null
   printf '%s$ kubectl apply -f l2-policy.yaml%s\n' "$Y" "$N"
   local ip i; ip=$(lbip web-l2)
   for i in $(seq 1 30); do [ -n "$(lease)" ] && break; sleep 2; done
@@ -92,34 +68,8 @@ step_5(){ title "BGP: a router outside the cluster, ASN 65001"
   run k get svc web-bgp
 }
 step_6(){ title "Peer the nodes with the router and advertise the Service's address"
-  k apply -f - >/dev/null <<Y
-apiVersion: cilium.io/v2
-kind: CiliumBGPClusterConfig
-metadata: {name: lab-bgp}
-spec:
-  nodeSelector: {matchLabels: {kubernetes.io/os: linux}}
-  bgpInstances:
-  - name: instance-65000
-    localASN: 65000
-    peers:
-    - {name: frr, peerASN: 65001, peerAddress: "$(cip $FRR)", peerConfigRef: {name: frr-peer}}
----
-apiVersion: cilium.io/v2
-kind: CiliumBGPPeerConfig
-metadata: {name: frr-peer}
-spec:
-  families:
-  - {afi: ipv4, safi: unicast, advertisements: {matchLabels: {advertise: bgp}}}
----
-apiVersion: cilium.io/v2
-kind: CiliumBGPAdvertisement
-metadata: {name: lb-ips, labels: {advertise: bgp}}
-spec:
-  advertisements:
-  - advertisementType: Service
-    service: {addresses: [LoadBalancerIP]}
-    selector: {matchLabels: {exposure: bgp}}
-Y
+  local FRR_IP; FRR_IP=$(cip $FRR)
+  kapply manifests/03-bgp.yaml >/dev/null
   printf '%s$ kubectl apply -f bgp.yaml   %s# CiliumBGPClusterConfig, CiliumBGPPeerConfig, CiliumBGPAdvertisement\n' "$Y" "$N"
   local ip i; ip=$(lbip web-bgp)
   for i in $(seq 1 45); do docker exec $FRR vtysh -c "show ip route $ip/32" 2>/dev/null | grep -q bgp && break; sleep 2; done

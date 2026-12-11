@@ -17,7 +17,7 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 361 s and the whole run 458 s.
+20 November 2026, versions from `lib/versions.env`, Ubuntu 24.04 (job 140): before any solution 0/15; after our solutions 15/15. The build took 361 s and the whole run 458 s. Again on 11 December 2026 on a fresh box (job 169): 0/15, then 15/15 (build 306 s, whole run 398 s).
 
 ## Tasks at a glance
 
@@ -38,6 +38,26 @@ The tasks are in [TASKS.md](TASKS.md). Allowed help, as in the exam: kubernetes.
 | 13 | Network security and policy | pay accepts only mTLS | 4.5 |
 | 14 | Observability | Envoy access logs for the whole mesh | 5.3 |
 | 15 | Observability | Put vault/secrets into policy audit mode | 5.3 |
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand. Task rows are our reference solutions: open them only after you have tried the task.
+
+| Task | File | Filled in at run time |
+|---|---|---|
+| Setup | [`files/company-dns/Corefile`](files/company-dns/Corefile) |  |
+| Setup | [`manifests/01-db-statefulset.yaml`](manifests/01-db-statefulset.yaml) |  |
+| Setup | [`manifests/02-exam-base.yaml`](manifests/02-exam-base.yaml) | `${PRE}` |
+| Task 5: Forward corp.internal to the company DNS server | [`files/corp-internal.Corefile`](files/corp-internal.Corefile) | `${DNS_IP}` |
+| Task 7: Header routing: x-version: v2 goes to web-v2 | [`manifests/03-httproute-versions.yaml`](manifests/03-httproute-versions.yaml) |  |
+| Task 8: Make shop/edge reachable from outside the cluster with L2 announcements | [`manifests/04-edge-l2.yaml`](manifests/04-edge-l2.yaml) |  |
+| Task 9: Add the request header X-Env: prod on the way to web | [`manifests/05-httproute-env.yaml`](manifests/05-httproute-env.yaml) |  |
+| Task 10: Only GET /public from client to api; everything else refused | [`manifests/06-api-l7.yaml`](manifests/06-api-l7.yaml) |  |
+| Task 11: out/fetcher may reach only DNS and the partner machine | [`manifests/07-fetcher-egress.yaml`](manifests/07-fetcher-egress.yaml) | `${EXT_IP}` |
+| Task 13: pay accepts only mTLS | [`manifests/08-strict.yaml`](manifests/08-strict.yaml) |  |
+| Task 14: Envoy access logs for the whole mesh | [`manifests/09-telemetry.yaml`](manifests/09-telemetry.yaml) |  |
+<!-- files:end -->
 
 ## Solutions (spoilers)
 

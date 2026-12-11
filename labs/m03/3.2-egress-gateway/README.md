@@ -30,6 +30,16 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 - billing-2 (on ckne-worker2) reaches the server as the gateway node
 - reports (not selected) still leaves as its own node
 
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| 3. A CiliumEgressGatewayPolicy: billing's traffic to the server leaves through the gateway | [`manifests/01-egress-policy.yaml`](manifests/01-egress-policy.yaml) | `${EXT_IP}` |
+<!-- files:end -->
+
 ## Tested
 
 19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (151 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (146 s).

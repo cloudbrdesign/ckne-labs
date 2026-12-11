@@ -1,0 +1,8 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: old}
+spec:
+  parentRefs: [{name: web}]
+  hostnames: [old.ckne.test]
+  rules:
+  - filters: [{type: RequestRedirect, requestRedirect: {scheme: https, hostname: shop.ckne.test, statusCode: 301}}]

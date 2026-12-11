@@ -1,0 +1,10 @@
+clustermesh:
+  useAPIServer: true
+  apiserver:
+    service: {type: NodePort, nodePort: ${MESH_NODEPORT}}
+    tls: {auto: {enabled: true, method: helm}, server: {extraIpAddresses: ["${APISERVER_IP}"]}}
+  config:
+    enabled: true
+    clusters:
+    - {name: ckne,  address: "${CKNE_IP}",  port: 32379}
+    - {name: ckne2, address: "${CKNE2_IP}", port: 32380}

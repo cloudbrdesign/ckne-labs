@@ -22,16 +22,34 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 3. Turn on Cluster Mesh in both clusters and list the members
 4. A global Service: the same name in both clusters, marked global
 5. Prefer local, fail over to remote
+6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name
 
 ## What the check looks for
 
 - cluster ckne sees 1/1 remote clusters ready
 - Service echo is global in both clusters
 - a client in ckne reaches echo pods in ckne2 through the global Service
+- ckne has a ServiceImport for orders (exported from both clusters)
+- orders.default.svc.clusterset.local reaches orders pods in both clusters
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Setup | [`manifests/01-echo-ckne.yaml`](manifests/01-echo-ckne.yaml) |  |
+| Setup | [`manifests/02-echo-ckne2.yaml`](manifests/02-echo-ckne2.yaml) |  |
+| 3. Turn on Cluster Mesh in both clusters and list the members | [`files/clustermesh-values.yaml`](files/clustermesh-values.yaml) | `${APISERVER_IP}`, `${CKNE2_IP}`, `${CKNE_IP}`, `${MESH_NODEPORT}` |
+| 3. Turn on Cluster Mesh in both clusters and list the members | [`files/clustermesh.yaml`](files/clustermesh.yaml) | `${CKNE2_IP}`, `${CKNE_IP}` |
+| 6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name | [`manifests/03-orders-ckne.yaml`](manifests/03-orders-ckne.yaml) |  |
+| 6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name | [`manifests/04-orders-ckne2.yaml`](manifests/04-orders-ckne2.yaml) |  |
+<!-- files:end -->
 
 ## Tested
 
-19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (315 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (297 s).
+19 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (315 s for `bash lab.sh run`) and on an Apple silicon Mac with Colima (297 s). Step 6 (MCS-API) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (454 s, job 172).
 
 ## Walkthrough: copy, paste, compare
 
@@ -281,21 +299,86 @@ No local backends left: the same Service name now reaches ckne2.
 
 **What to look for:** `20 ckne-echo`, then after scaling to zero `20 ckne2-echo`.
 
-### 6. Check your work
+### 6. The standard API: MCS-API ServiceExport and ServiceImport, and the clusterset.local name
 
-Grade the cluster the way an exam task is graded. The check looks for the mesh being ready, the global annotation in both clusters, and the client reaching ckne2's pods.
+The `service.cilium.io/global` annotation is Cilium's own. Kubernetes has a standard for the same idea, the Multi-Cluster Services API (MCS-API): you export a Service with a ServiceExport, every cluster that exports the same name and namespace adds its pods, and clients use the name `<svc>.<ns>.svc.clusterset.local`. Cilium 1.20 implements it: turn it on in both clusters (it installs the CRDs and adds `clusterset.local` to CoreDNS), then deploy a new app, orders, with a Deployment, a Service and a ServiceExport in each cluster ([`manifests/03-orders-ckne.yaml`](manifests/03-orders-ckne.yaml), [`manifests/04-orders-ckne2.yaml`](manifests/04-orders-ckne2.yaml)). Run these from this lab's folder (`labs/m03/3.3-clustermesh`).
+
+```bash
+for c in kind-ckne kind-ckne2; do
+  helm --kube-context $c upgrade cilium cilium/cilium --version 1.20.5 -n kube-system --reuse-values \
+    --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true
+  kubectl --context $c -n kube-system rollout restart ds/cilium deploy/cilium-operator deploy/clustermesh-apiserver
+done
+for c in kind-ckne kind-ckne2; do kubectl --context $c -n kube-system rollout status ds/cilium --timeout=5m; kubectl --context $c -n kube-system rollout status deploy/cilium-operator --timeout=5m; done
+kubectl get crd serviceexports.multicluster.x-k8s.io serviceimports.multicluster.x-k8s.io
+kubectl apply -f manifests/03-orders-ckne.yaml
+kubectl --context kind-ckne2 apply -f manifests/04-orders-ckne2.yaml
+kubectl rollout status deploy/orders --timeout=120s; kubectl --context kind-ckne2 rollout status deploy/orders --timeout=120s
+sleep 20   # the ServiceImport appears once both exports are seen; repeat the commands below if it isn't there yet
+kubectl get serviceexport orders
+kubectl get serviceimport orders
+kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | grep -n clusterset
+kubectl exec client -- nslookup orders.default.svc.clusterset.local
+for i in $(seq 1 20); do kubectl exec client -- wget -qO- http://orders.default.svc.clusterset.local/hostname; echo; done | cut -d- -f1-2 | sort | uniq -c
+for i in $(seq 1 20); do kubectl exec client -- wget -qO- http://orders.default.svc.cluster.local/hostname; echo; done | cut -d- -f1-2 | sort | uniq -c
+```
+
+Our output (job 172, 11 Dec 2026):
+
+```text
+$ helm upgrade cilium cilium/cilium -n kube-system --reuse-values --set clustermesh.mcsapi.enabled=true --set clustermesh.mcsapi.corednsAutoConfigure.enabled=true   # in each cluster
+$ kubectl get crd serviceexports.multicluster.x-k8s.io serviceimports.multicluster.x-k8s.io 
+NAME                                   SCOPE        VERSIONS                    CREATED AT
+serviceexports.multicluster.x-k8s.io   Namespaced   v1alpha1,v1beta1(storage)   2026-12-11T13:34:38Z
+serviceimports.multicluster.x-k8s.io   Namespaced   v1alpha1,v1beta1(storage)   2026-12-11T13:34:37Z
+A new app, orders, in both clusters: a Deployment, a Service, and a ServiceExport with the same name and namespace.
+$ kubectl apply -f manifests/03-orders-ckne.yaml   # Deployment + Service + ServiceExport orders
+$ kubectl --context kind-ckne2 apply -f manifests/04-orders-ckne2.yaml
+$ kubectl get serviceexport orders 
+NAME     AGE
+orders   19s
+$ kubectl get serviceimport orders 
+NAME     TYPE           IP                 AGE
+orders   ClusterSetIP   ["10.96.21.115"]   19s
+$ kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}' | grep -n clusterset
+7:    kubernetes cluster.local clusterset.local in-addr.arpa ip6.arpa {
+8:       multicluster clusterset.local
+18:       disable success cluster.local clusterset.local
+19:       disable denial cluster.local clusterset.local
+$ kubectl exec client -- nslookup orders.default.svc.clusterset.local 
+Server:		10.96.0.10
+Address:	10.96.0.10:53
+
+Name:	orders.default.svc.clusterset.local
+Address: 10.96.21.115
+
+$ kubectl exec client -- wget -qO- http://orders.default.svc.clusterset.local/hostname   # x20
+     14 ckne-orders
+      6 ckne2-orders
+$ kubectl exec client -- wget -qO- http://orders.default.svc.cluster.local/hostname   # x20
+     20 ckne-orders
+Same backends as a global Service, but through the Kubernetes standard API: cluster.local stays this cluster, clusterset.local is every cluster that exports orders.
+```
+
+**What to look for:** the two MCS-API CRDs, a ServiceExport and a ServiceImport named orders (type `ClusterSetIP`, with its own IP), the `multicluster clusterset.local` line in CoreDNS, and `nslookup` answering with the ServiceImport's IP. Through `clusterset.local` the answers come from both `ckne-orders` and `ckne2-orders` pods; through `cluster.local` they stay in this cluster. The split (14 and 6 here) changes from run to run.
+
+### 7. Check your work
+
+Grade the cluster the way an exam task is graded. The check looks for the mesh being ready, the global annotation in both clusters, the client reaching ckne2's pods, and the MCS-API ServiceImport and clusterset.local name reaching both clusters.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 172, 11 Dec 2026):
 
 ```text
 PASS  cluster ckne sees 1/1 remote clusters ready
 PASS  Service echo is global in both clusters
 PASS  a client in ckne reaches echo pods in ckne2 through the global Service
-3 passed, 0 failed
+PASS  ckne has a ServiceImport for orders (exported from both clusters)
+PASS  orders.default.svc.clusterset.local reaches orders pods in both clusters
+5 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.

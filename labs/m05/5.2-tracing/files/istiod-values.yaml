@@ -1,0 +1,5 @@
+meshConfig:
+  enableTracing: true
+  extensionProviders:
+  - name: jaeger
+    opentelemetry: {port: 4317, service: jaeger-collector.istio-system.svc.cluster.local}

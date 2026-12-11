@@ -22,16 +22,32 @@ Prefer to type it yourself? Jump to [the walkthrough](#walkthrough-copy-paste-co
 3. One request, one trace: a span for every hop through the waypoint
 4. Make ratings slow: a 2-second delay injected at the waypoint
 5. Remove the fault: the request is fast again
+6. Access logs: one line per request, written by the waypoint's Envoy
 
 ## What the check looks for
 
 - productpage answers 200 through the mesh
 - the bookinfo waypoint is Programmed
+- Jaeger has a trace with 4 or more spans
 - a span mentions ratings
+- the waypoint writes access logs for requests to productpage
+
+<!-- files:start -->
+## Files
+
+Every manifest and config this lab applies, as a file you can open, copy or paste (`lab.sh` applies these same files). A `${NAME}` is a value only known at run time, such as an IP address; `lab.sh` fills it in and prints the result, so copy from its output, or replace it by hand.
+
+| Step | File | Filled in at run time |
+|---|---|---|
+| Cluster (Helm values used when the lab creates its cluster) | [`files/istiod-values.yaml`](files/istiod-values.yaml) |  |
+| 2. Add a waypoint and turn on tracing for the whole mesh | [`manifests/01-waypoint-and-tracing.yaml`](manifests/01-waypoint-and-tracing.yaml) |  |
+| 4. Make ratings slow: a 2-second delay injected at the waypoint | [`manifests/02-ratings-delay.yaml`](manifests/02-ratings-delay.yaml) |  |
+| 6. Access logs: one line per request, written by the waypoint's Envoy | [`manifests/03-mesh-default-access-logs.yaml`](manifests/03-mesh-default-access-logs.yaml) |  |
+<!-- files:end -->
 
 ## Tested
 
-20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (328 s for `bash lab.sh run`).
+20 November 2026, versions from `lib/versions.env`: all checks passed on Ubuntu 24.04 (328 s for `bash lab.sh run`). Step 6 (mesh access logs) added for the classroom edition; on 11 December 2026 the whole lab passed again on Ubuntu 24.04 (327 s, job 169), with Istio's charts from its OCI registry.
 
 ## Walkthrough: copy, paste, compare
 
@@ -76,11 +92,11 @@ meshConfig:
   - name: jaeger
     opentelemetry: {port: 4317, service: jaeger-collector.istio-system.svc.cluster.local}
 EOF
-helm repo add istio https://istio-release.storage.googleapis.com/charts && helm repo update istio
-helm upgrade --install istio-base istio/base -n istio-system --create-namespace --version 1.30.8 --wait
-helm upgrade --install istiod istio/istiod -n istio-system --version 1.30.8 --set profile=ambient -f tracing-values.yaml --wait
-helm upgrade --install istio-cni istio/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
-helm upgrade --install ztunnel istio/ztunnel -n istio-system --version 1.30.8 --wait
+# Istio's charts come from its OCI registry: no 'helm repo add' needed
+helm upgrade --install istio-base oci://gcr.io/istio-release/charts/base -n istio-system --create-namespace --version 1.30.8 --wait
+helm upgrade --install istiod oci://gcr.io/istio-release/charts/istiod -n istio-system --version 1.30.8 --set profile=ambient -f tracing-values.yaml --wait
+helm upgrade --install istio-cni oci://gcr.io/istio-release/charts/cni -n istio-system --version 1.30.8 --set profile=ambient --wait
+helm upgrade --install ztunnel oci://gcr.io/istio-release/charts/ztunnel -n istio-system --version 1.30.8 --wait
 kubectl apply -f https://raw.githubusercontent.com/istio/istio/1.30.8/samples/addons/jaeger.yaml
 kubectl create namespace bookinfo
 kubectl label namespace bookinfo istio.io/dataplane-mode=ambient
@@ -261,22 +277,68 @@ $ sleep 5; kubectl -n bookinfo exec client -- curl -s -o /dev/null -w "%{http_co
 
 **What to look for:** the page is back to tens of milliseconds.
 
-### 6. Check your work
+### 6. Access logs: one line per request, written by the waypoint's Envoy
 
-Grade the cluster the way an exam task is graded. The check asks for a 200 from productpage, a Programmed waypoint, a trace with 4 or more spans, and a span for ratings.
+Traces show one request in detail; access logs show every request, one line each. Istio's Envoys don't write them until a Telemetry resource asks. There is one Telemetry per scope, so [`manifests/03-mesh-default-access-logs.yaml`](manifests/03-mesh-default-access-logs.yaml) is the same `mesh-default` as in step 2, with `accessLogging` added. Run these from this lab's folder (`labs/m05/5.2-tracing`).
+
+```bash
+kubectl -n bookinfo logs deploy/waypoint --since=2m | grep -c '"GET '
+kubectl apply -f manifests/03-mesh-default-access-logs.yaml
+sleep 10   # if the next log command shows no GET lines yet, call the page again and repeat it
+kubectl -n bookinfo exec client -- curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" http://productpage:9080/productpage
+kubectl -n bookinfo logs deploy/waypoint --since=2m | grep '"GET ' | tail -4 | cut -c1-220
+ZT=$(kubectl -n istio-system get pod -l app=ztunnel --field-selector spec.nodeName=$(kubectl -n bookinfo get pod -l app=productpage -o jsonpath='{.items[0].spec.nodeName}') -o name)
+kubectl -n istio-system logs $ZT --since=2m | grep 'connection complete' | tail -1 | cut -c1-260
+```
+
+Our output (job 169, 11 Dec 2026):
+
+```text
+$ kubectl -n bookinfo logs deploy/waypoint --since=2m | grep -c '"GET '
+0
+No access logs yet: they are off unless a Telemetry resource asks for them. One Telemetry per scope, so we add accessLogging to mesh-default (tracing stays).
+$ kubectl apply -f manifests/03-mesh-default-access-logs.yaml
+    apiVersion: telemetry.istio.io/v1
+    kind: Telemetry
+    metadata: {name: mesh-default, namespace: istio-system}
+    spec:
+      tracing:
+      - providers: [{name: jaeger}]
+        randomSamplingPercentage: 100
+      accessLogging:
+      - providers: [{name: envoy}]
+$ kubectl -n bookinfo exec client -- curl … /productpage
+200 0.082877s
+$ kubectl -n bookinfo logs deploy/waypoint --since=2m | grep '"GET ' | tail -4 | cut -c1-220
+[2026-12-11T12:00:14.003Z] "GET /details/0 HTTP/1.1" 200 - via_upstream - "-" 0 178 4 3 "-" "curl/8.7.1" "5fa5531d-85e1-9b86-8c8c-c2dcbe22d3db" "details:9080" "envoy://connect_originate/10.0.0.36:9080" inbound-vip|9080|h
+[2026-12-11T12:00:14.027Z] "GET /ratings/0 HTTP/1.1" 200 - via_upstream - "-" 0 48 1 1 "-" "curl/8.7.1" "5fa5531d-85e1-9b86-8c8c-c2dcbe22d3db" "ratings:9080" "envoy://connect_originate/10.0.2.38:9080" inbound-vip|9080|ht
+[2026-12-11T12:00:14.014Z] "GET /reviews/0 HTTP/1.1" 200 - via_upstream - "-" 0 442 22 22 "-" "curl/8.7.1" "5fa5531d-85e1-9b86-8c8c-c2dcbe22d3db" "reviews:9080" "envoy://connect_originate/10.0.2.121:9080" inbound-vip|908
+[2026-12-11T12:00:13.983Z] "GET /productpage HTTP/1.1" 200 - via_upstream - "-" 0 15072 77 76 "-" "curl/8.7.1" "5fa5531d-85e1-9b86-8c8c-c2dcbe22d3db" "productpage:9080" "envoy://connect_originate/10.0.2.76:9080" inbound-
+Envoy's default format: start time, method, path, protocol, response code, flags, bytes, duration (ms), upstream time, then client, host and upstream addresses.
+$ kubectl -n istio-system logs pod/ztunnel-fw67l --since=2m | grep 'connection complete' | tail -1 | cut -c1-260
+2026-12-11T12:00:16.061322Z	info	access	connection complete	src.addr=10.0.0.38:48590 src.workload="waypoint-775bfd8c56-9l8ck" src.namespace="bookinfo" src.identity="spiffe://cluster.local/ns/bookinfo/sa/waypoint" dst.addr=10.0.2.76:15008 dst.hbone_addr=10.0.2.
+ztunnel logs every connection (L4: identities, bytes) whether or not you ask; the waypoint logs every HTTP request once accessLogging is on.
+```
+
+**What to look for:** `0` before the change, then one line per request after it: productpage, details, reviews and ratings, all with the same request ID (`x-request-id`), because one page call fans out to the other three. productpage's line comes last: Envoy writes a line when the request completes. Each line has the response code (`200`) and the duration in milliseconds. ztunnel's `connection complete` line is L4: source and destination identities and addresses, no paths.
+
+### 7. Check your work
+
+Grade the cluster the way an exam task is graded. The check asks for a 200 from productpage, a Programmed waypoint, a trace with 4 or more spans, a span for ratings, and access log lines for productpage in the waypoint.
 
 ```bash
 bash lab.sh check
 ```
 
-Our output:
+Our output (job 169, 11 Dec 2026):
 
 ```text
 PASS  productpage answers 200 through the mesh
 PASS  the bookinfo waypoint is Programmed
 PASS  Jaeger has a trace with 4 or more spans
 PASS  a span mentions ratings
-4 passed, 0 failed
+PASS  the waypoint writes access logs for requests to productpage
+5 passed, 0 failed
 ```
 
 When you're done: `kind delete cluster --name ckne`.
