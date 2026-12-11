@@ -22,7 +22,7 @@ lab_setup(){
   k -n legacy wait --for=condition=Ready pod/oldapp --timeout=120s >/dev/null
   k wait --for=condition=Ready pod/tcpdump --timeout=180s >/dev/null
 }
-call(){ k -n "${1%/*}" exec "${1#*/}" -- wget -qO- -T 3 "http://ledger.bank:8080/echo?msg=$SECRET" 2>/dev/null; }
+call(){ k -n "${1%/*}" exec "${1#*/}" -- timeout 8 wget -qO- -T 3 "http://ledger.bank:8080/echo?msg=$SECRET" 2>/dev/null; }
 matrix(){ local c; printf '%-16s %s\n' CLIENT "-> ledger.bank:8080"
   for c in $CLIENTS; do printf '%-16s %s\n' "$c" "$(call "$c" >/dev/null && echo allowed || echo denied)"; done; }
 CAP=$(mktemp)
@@ -63,7 +63,7 @@ step_5(){ title "How it fails: an HTTP rule that ztunnel can't evaluate denies e
   applyy manifests/05-ledger-allow-frontend.yaml
   sleep 5; matrix
 }
-post(){ k -n bank exec frontend -- wget -qO- -T 3 --post-data=x "http://ledger.bank:8080/echo?msg=post" 2>&1 | head -1; }
+post(){ k -n bank exec frontend -- timeout 8 wget -qO- -T 3 --post-data=x "http://ledger.bank:8080/echo?msg=post" 2>&1 | head -1; }
 waypoint_ready(){ k -n bank get gateway waypoint -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null | grep -q True; }
 step_6(){ title "A waypoint enforces the L7 rule: frontend may only GET"
   applyy manifests/06-waypoint.yaml
@@ -86,5 +86,5 @@ check_4(){ expect "oldapp (outside the mesh) is denied" sh -c "! kubectl --conte
 check_5(){ capture; expect "frontend's request is not visible in clear text on ckne-worker2" sh -c "grep -q '15008' '$CAP' && ! grep -q '$SECRET' '$CAP'"; }
 c6(){ waypoint_ready && [ "$(k -n bank get svc ledger -o jsonpath='{.metadata.labels.istio\.io/use-waypoint}')" = waypoint ]; }
 check_6(){ expect "the bank waypoint is Programmed and Service ledger uses it" c6; }
-check_7(){ expect "frontend's GET is allowed, its POST is refused by the waypoint (403)" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=get' && kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | grep -q 403"; }
+check_7(){ expect "frontend's GET is allowed, its POST is refused by the waypoint (403)" sh -c "kubectl --context $CTX -n bank exec frontend -- wget -qO- -T 3 'http://ledger.bank:8080/echo?msg=get' && kubectl --context $CTX -n bank exec frontend -- timeout 8 wget -qO- -T 3 --post-data=x 'http://ledger.bank:8080/echo?msg=post' 2>&1 | grep -q 403"; }
 lab_main "$@"
